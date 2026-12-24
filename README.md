@@ -7,15 +7,17 @@
 CNshell 是面向 macOS 与 Windows 的 SSH、SFTP、Linux 监控和 RDP 工作区。它将远程终端、文件管理、服务器状态与连接资料集中在一个原生桌面应用中。
 
 > [!WARNING]
-> `v0.2.0` 是通过 GitHub Releases 分发的跨平台正式版。macOS 包采用 ad-hoc 签名且没有 Developer ID/公证；Windows 安装包没有 Authenticode。只从本仓库 Release 下载并先核对 `SHA256SUMS.txt`。不要关闭 Gatekeeper、SmartScreen 或其他系统安全功能。GitHub 更新通道已启用 Tauri minisign 验签；它只验证更新包，不能替代操作系统代码签名。
+> `v0.2.1` 是通过 GitHub Releases 分发的跨平台正式版。macOS 包采用 ad-hoc 签名且没有 Developer ID/公证；Windows 安装包没有 Authenticode。只从本仓库 Release 下载并先核对 `SHA256SUMS.txt`。不要关闭 Gatekeeper、SmartScreen 或其他系统安全功能。GitHub 更新通道已启用 Tauri minisign 验签；它只验证更新包，不能替代操作系统代码签名。
 
 ## 下载
 
-- [打开 CNshell v0.2.0 正式发布页](https://github.com/YaphetS0903/CNShell/releases/tag/v0.2.0)
-- [下载 macOS universal DMG](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.0/CNshell_0.2.0_universal.dmg)
-- [下载 Windows x64](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.0/CNshell_0.2.0_x64-setup.exe)
-- [下载 Windows ARM64](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.0/CNshell_0.2.0_arm64-setup.exe)
-- [下载 SHA256SUMS.txt](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.0/SHA256SUMS.txt)
+已安装 v0.2.0 的用户可在“设置 → 关于与支持 → 软件更新”中检查更新。换电脑前请先把两台电脑都升级到 v0.2.1 或更高版本。新版能导入旧备份，旧版无法读取新版备份和同步包。详见[连接迁移与快照](docs/USER_GUIDE.md#备份与诊断)。
+
+- [打开 CNshell v0.2.1 正式发布页](https://github.com/YaphetS0903/CNShell/releases/tag/v0.2.1)
+- [下载 macOS universal DMG](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_universal.dmg)
+- [下载 Windows x64](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_x64-setup.exe)
+- [下载 Windows ARM64](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_arm64-setup.exe)
+- [下载 SHA256SUMS.txt](https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/SHA256SUMS.txt)
 - macOS 系统要求：macOS 13 Ventura 或更高版本；支持 Apple Silicon 与 Intel Mac
 - Windows 系统要求：Windows 10 22H2（build 19045）或 Windows 11；目标架构为 x64 与 ARM64，ARM64 尚缺少原生设备验收
 
@@ -25,7 +27,7 @@ DMG 已包含 universal FreeRDP 客户端；Windows 安装包会包含对应架�
 
 ## 安装
 
-1. 下载 `CNshell_0.2.0_universal.dmg` 和 `SHA256SUMS.txt`，核对 SHA-256 后打开 DMG。
+1. 下载 `CNshell_0.2.1_universal.dmg` 和 `SHA256SUMS.txt`，核对 SHA-256 后打开 DMG。
 2. 将 `CNshell.app` 拖入“应用程序”。
 3. 在 Finder 中打开“应用程序”，首次启动时选择 CNshell 并使用右键菜单中的“打开”。
 4. 仔细阅读 macOS 的来源提示；只有确认 DMG 来自本仓库发布页时才继续。

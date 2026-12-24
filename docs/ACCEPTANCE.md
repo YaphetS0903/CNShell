@@ -1,7 +1,16 @@
-# CNshell v0.2.0 验收矩阵
+# CNshell v0.2.1 验收矩阵
 
-> 最后核验：2026-09-20（v0.2.0 正式版、加密凭据备份、双更新地址与本机覆盖安装完成增量验收；其余外部边界按各条记录保留）
+> 2026-12-24 核验了 v0.2.1 的构建、安装包、更新签名和公开下载地址。以下历史记录保留各自的验收版本及设备范围。
 > 状态定义：**通过**＝已有自动化或本机产物证据；**部分**＝实现完成但验收环境不完整；**外部阻塞**＝需要其他设备、发行凭据或长时窗口。
+
+## v0.2.1 增量验收
+
+- [正式版](https://github.com/YaphetS0903/CNShell/releases/tag/v0.2.1)对应提交 `d0cc4459ba87376e772a6afb911efdcedcaa58f1`。[发布流程](https://github.com/YaphetS0903/CNShell/actions/runs/51548377098)完成 macOS 通用包、Windows x64 和 ARM64 安装包的构建与发布。
+- 从公开地址回读 18 个附件，与 GitHub 提供的 SHA-256 逐一核对。除清单自身外的 17 个文件均与 `SHA256SUMS.txt` 一致。三份更新包均通过项目公钥验签，四个架构的下载地址与签名匹配。另用已安装的 v0.2.0 验签程序和 v0.2.0 发布公钥复核这三份更新包，结果均通过。
+- 正式版附件、固定正式通道、旧 Beta 通道、两份 raw 更新清单的 SHA-256 均为 `03a1bf564ca49a1904f64d6accb43ef43acbb3db65abb42cef41415caa15f396`。DMG 通过 `hdiutil verify`，更新归档内的应用包含 arm64 和 x86_64，版本为 0.2.1，已通过 `codesign --verify --deep --strict`。
+- 本机通过 325 项前端测试、291 项桌面 Rust 测试、24 项 WebKit 测试和 7 项中继测试。覆盖旧版导入、冲突预览、凭据写入失败回滚、10 份快照轮换、跳板机重复同步、远程文件读取失败保护与 MCP 客户端切换。测试使用隔离数据。开发依赖更新后 `npm audit` 报告 0 项告警。
+- [跨平台检查](https://github.com/YaphetS0903/CNShell/actions/runs/51531994707)中的 macOS 通用包、前端与 Rust、Windows x64 测试和 ARM64 编译、中继容器检查通过。[Windows 双架构安装包检查](https://github.com/YaphetS0903/CNShell/actions/runs/51531994822)通过。最新提交的 WebKit 和 PTY 任务曾因 macOS 构建机器容量不足排队超时。[相同应用代码的上一轮界面测试](https://github.com/YaphetS0903/CNShell/actions/runs/51527536116/job/159245773843)已通过，本机另核对了 PTY 中文、Emoji 与 ANSI 输出。
+- 本次未在用户设备执行覆盖安装或真实连接迁移，Windows ARM64 原生设备验收仍待补充。
 
 ## 1. 核心功能
 
