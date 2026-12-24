@@ -12,7 +12,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import type {
@@ -74,6 +81,9 @@ export function McpSettings({
   );
   const [configNotice, setConfigNotice] = useState<string | null>(null);
   const configRef = useRef<HTMLDivElement | null>(null);
+  const clientEpoch = useRef(0);
+  const configRequest = useRef(0);
+  const refreshRequest = useRef(0);
   const initializedClientIdRef = useRef<string | null>(null);
 
   const sshConnections = useMemo(
@@ -81,7 +91,9 @@ export function McpSettings({
     [connections],
   );
   const selectedClient =
-    clients.find((client) => client.id === selectedClientId) ?? null;
+    clients.find(
+      (client) => client.id === selectedClientId && client.status === "active",
+    ) ?? null;
   const grantDraftDirty = selectedClient
     ? !sameItems(connectionIds, selectedClient.connectionIds) ||
       !sameItems(
@@ -94,12 +106,14 @@ export function McpSettings({
   useSettingsModuleDraftState(Boolean(name.trim()) || grantDraftDirty);
 
   const refresh = useCallback(async () => {
+    const request = ++refreshRequest.current;
     try {
       const [nextStatus, nextClients, nextAudit] = await Promise.all([
         api.mcpStatus(),
         api.mcpListClients(),
         api.mcpListAudit(),
       ]);
+      if (request !== refreshRequest.current) return;
       setStatus(nextStatus);
       setClients(nextClients);
       setAudit(nextAudit.slice(0, 10));
@@ -112,33 +126,49 @@ export function McpSettings({
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    if (!selectedClient) {
-      initializedClientIdRef.current = null;
-      setLocalGrants([]);
-      setApprovalRules([]);
-      return;
-    }
-    if (initializedClientIdRef.current === selectedClient.id) return;
-    initializedClientIdRef.current = selectedClient.id;
+  // Never carry a draft, a generated config or a late IPC result to another client.
+  useLayoutEffect(() => {
+    const id = selectedClient?.id ?? null;
+    if (initializedClientIdRef.current === id) return;
+    initializedClientIdRef.current = id;
+    clientEpoch.current += 1;
+    setConfig(null);
+    setConfigNotice(null);
+    setCopied(null);
+    setPersistentGrant(false);
+    setLocalGrants([]);
+    setApprovalRules([]);
+    if (!selectedClient) return;
     setConnectionIds(selectedClient.connectionIds);
     setTools(
       selectedClient.tools.length ? selectedClient.tools : DEFAULT_TOOLS,
     );
     setRemoteRoot(selectedClient.remoteRoot);
     setShowHostnames(selectedClient.showHostnames);
-    setConfig(null);
-    setConfigNotice(null);
+  }, [selectedClient]);
+
+  const activeClientId = selectedClient?.id;
+  useEffect(() => {
+    if (!activeClientId) return;
+    let active = true;
+    const epoch = clientEpoch.current;
     void Promise.all([
-      api.mcpListLocalGrants(selectedClient.id),
-      api.mcpListApprovalRules(selectedClient.id),
+      api.mcpListLocalGrants(activeClientId),
+      api.mcpListApprovalRules(activeClientId),
     ])
       .then(([grants, rules]) => {
+        if (!active || epoch !== clientEpoch.current) return;
         setLocalGrants(grants);
         setApprovalRules(rules);
       })
-      .catch((reason) => onError(errorMessage(reason)));
-  }, [selectedClient, onError]);
+      .catch((reason) => {
+        if (active && epoch === clientEpoch.current)
+          onError(errorMessage(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeClientId, onError]);
 
   useEffect(() => {
     if (!config) return;
@@ -189,6 +219,8 @@ export function McpSettings({
     }
     setBusy(true);
     try {
+      const epoch = clientEpoch.current;
+      const request = ++configRequest.current;
       const saved = await api.mcpSaveClientGrants({
         clientId: selectedClient.id,
         connectionIds,
@@ -199,12 +231,21 @@ export function McpSettings({
       setClients((current) =>
         current.map((client) => (client.id === saved.id ? saved : client)),
       );
+      if (epoch !== clientEpoch.current || saved.id !== selectedClient.id)
+        return;
+      setApprovalRules([]);
       setConnectionIds(saved.connectionIds);
       setTools(saved.tools.length ? saved.tools : DEFAULT_TOOLS);
       setRemoteRoot(saved.remoteRoot);
       setShowHostnames(saved.showHostnames);
       const generatedConfig = await api.mcpClientConfig(saved.id);
       await refresh();
+      if (
+        epoch !== clientEpoch.current ||
+        request !== configRequest.current ||
+        generatedConfig.clientId !== saved.id
+      )
+        return;
       setConfig(generatedConfig);
       setConfigNotice("授权已保存，客户端配置已生成。");
     } catch (reason) {
@@ -217,7 +258,16 @@ export function McpSettings({
   const loadConfig = async () => {
     if (!selectedClient) return;
     try {
-      setConfig(await api.mcpClientConfig(selectedClient.id));
+      const epoch = clientEpoch.current;
+      const request = ++configRequest.current;
+      const next = await api.mcpClientConfig(selectedClient.id);
+      if (
+        epoch !== clientEpoch.current ||
+        request !== configRequest.current ||
+        next.clientId !== selectedClient.id
+      )
+        return;
+      setConfig(next);
       setConfigNotice("已加载客户端配置。");
     } catch (reason) {
       onError(errorMessage(reason));
@@ -227,6 +277,7 @@ export function McpSettings({
   const copyConfig = async (kind: "codex" | "json" | "selfCheck") => {
     if (!config) return;
     try {
+      const epoch = clientEpoch.current;
       await navigator.clipboard.writeText(
         kind === "codex"
           ? config.codexToml
@@ -234,6 +285,7 @@ export function McpSettings({
             ? config.json
             : config.selfCheckCommand,
       );
+      if (epoch !== clientEpoch.current) return;
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 1600);
     } catch (reason) {
@@ -279,14 +331,17 @@ export function McpSettings({
     if (!selectedClient) return;
     setBusy(true);
     try {
+      const epoch = clientEpoch.current;
       const grant = await api.mcpCreateLocalGrant(
         selectedClient.id,
         direction,
         selection,
         persistentGrant,
       );
-      if (grant)
-        setLocalGrants(await api.mcpListLocalGrants(selectedClient.id));
+      if (grant && epoch === clientEpoch.current) {
+        const next = await api.mcpListLocalGrants(selectedClient.id);
+        if (epoch === clientEpoch.current) setLocalGrants(next);
+      }
     } catch (reason) {
       onError(errorMessage(reason));
     } finally {
@@ -302,9 +357,12 @@ export function McpSettings({
     )
       return;
     try {
+      const epoch = clientEpoch.current;
       await api.mcpRevokeLocalGrant(grant.id);
-      if (selectedClient)
-        setLocalGrants(await api.mcpListLocalGrants(selectedClient.id));
+      if (selectedClient && epoch === clientEpoch.current) {
+        const next = await api.mcpListLocalGrants(selectedClient.id);
+        if (epoch === clientEpoch.current) setLocalGrants(next);
+      }
     } catch (reason) {
       onError(errorMessage(reason));
     }
@@ -318,9 +376,12 @@ export function McpSettings({
     )
       return;
     try {
+      const epoch = clientEpoch.current;
       await api.mcpRevokeApprovalRule(rule.id);
-      if (selectedClient)
-        setApprovalRules(await api.mcpListApprovalRules(selectedClient.id));
+      if (selectedClient && epoch === clientEpoch.current) {
+        const next = await api.mcpListApprovalRules(selectedClient.id);
+        if (epoch === clientEpoch.current) setApprovalRules(next);
+      }
       await refresh();
     } catch (reason) {
       onError(errorMessage(reason));

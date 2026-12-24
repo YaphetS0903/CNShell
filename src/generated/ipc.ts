@@ -367,6 +367,37 @@ export interface SyncResult {
   conflictCopy: string | null;
   connectionCount: number;
   encrypted: boolean;
+  summary?: ImportSummary | null;
+}
+
+export interface ImportSummary {
+  added: number;
+  replaced: number;
+  copied: number;
+  skipped: number;
+  missingKeys: number;
+  missingPasswords: number;
+  missingReferences: number;
+  incompatible: number;
+}
+
+export interface ImportPreview {
+  revision: string;
+  names: string[];
+  conflicts: string[];
+  deletedCount: number;
+  folderCount: number;
+  proxyCount: number;
+  credentialCount: number;
+  missingKeys: number;
+  incompatible: number;
+}
+
+export interface ConnectionSnapshot {
+  id: string;
+  createdAt: string;
+  reason: string;
+  connectionCount: number;
 }
 
 export interface WebDavProfile {

@@ -6,11 +6,8 @@ import {
   Copy,
   Download,
   Edit3,
-  Eye,
-  EyeOff,
   Folder,
   FolderInput,
-  KeyRound,
   Monitor,
   MoreHorizontal,
   Network,
@@ -26,19 +23,13 @@ import {
   Trash2,
   Usb,
 } from "lucide-react";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import {
-  type FormEvent,
-  useCallback,
-  useMemo,
-  useState,
-  useEffect,
-} from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../store/app-store";
 import type { ConnectionProfile, Folder as FolderModel } from "../../types";
 import { IconButton } from "../../components/IconButton";
-import { Modal } from "../../components/Modal";
+import { useConnectionImport } from "./useConnectionImport";
 import { errorMessage } from "../../lib/format";
 import { TunnelManager } from "./TunnelManager";
 import { ConnectionDiagnostics } from "./ConnectionDiagnostics";
@@ -68,13 +59,7 @@ export function ConnectionSidebar({
     useState<ConnectionProfile | null>(null);
   const [diagnosticConnection, setDiagnosticConnection] =
     useState<ConnectionProfile | null>(null);
-  const [encryptedImportPath, setEncryptedImportPath] = useState<string | null>(
-    null,
-  );
-  const [importPassphrase, setImportPassphrase] = useState("");
-  const [showImportPassphrase, setShowImportPassphrase] = useState(false);
-  const [importPassphraseError, setImportPassphraseError] = useState("");
-  const [importBusy, setImportBusy] = useState(false);
+  const importer = useConnectionImport(refreshConnections, setError, true);
   const [folders, setFolders] = useState<FolderModel[]>([]);
   const [expandedFolders, setExpandedFolders] = useState(
     () => new Set<string>(),
@@ -102,7 +87,7 @@ export function ConnectionSidebar({
   );
   useEffect(() => {
     void loadFolders();
-  }, [loadFolders]);
+  }, [loadFolders, connections]);
   const loadDeleted = useCallback(
     () =>
       api
@@ -113,7 +98,7 @@ export function ConnectionSidebar({
   );
   useEffect(() => {
     if (folderFilter === "trash") void loadDeleted();
-  }, [folderFilter, loadDeleted]);
+  }, [folderFilter, loadDeleted, connections]);
   const filtered = useMemo(
     () =>
       (folderFilter === "trash" ? deleted : connections)
@@ -333,59 +318,13 @@ export function ConnectionSidebar({
       setError(errorMessage(error));
     }
   };
-  const importConnections = async () => {
-    if (!api.isDesktop()) {
-      setError("导入需要运行 CNshell 桌面版");
-      return;
-    }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "CNshell 备份", extensions: ["json"] }],
-    });
-    if (!path) return;
-    try {
-      await api.importConnections(path);
-      await refreshConnections();
-    } catch (error) {
-      const message = errorMessage(error);
-      if (!message.includes("口令")) {
-        setError(message);
-        return;
-      }
-      setEncryptedImportPath(path);
-      setImportPassphrase("");
-      setShowImportPassphrase(false);
-      setImportPassphraseError("");
-    }
-  };
-  const closeEncryptedImport = () => {
-    if (importBusy) return;
-    setEncryptedImportPath(null);
-    setImportPassphrase("");
-    setShowImportPassphrase(false);
-    setImportPassphraseError("");
-  };
-  const importEncryptedConnections = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!encryptedImportPath) return;
-    if (importPassphrase.length < 8) {
-      setImportPassphraseError("请输入导出时设置的至少 8 位口令");
-      return;
-    }
-    setImportPassphraseError("");
-    setImportBusy(true);
-    try {
-      await api.importConnections(encryptedImportPath, importPassphrase);
-      await refreshConnections();
-      setEncryptedImportPath(null);
-      setImportPassphrase("");
-      setShowImportPassphrase(false);
-    } catch (error) {
-      setImportPassphraseError(errorMessage(error));
-    } finally {
-      setImportBusy(false);
-    }
-  };
+  const needsLocalKey = (item: ConnectionProfile) =>
+    item.protocol === "ssh" &&
+    ((item.authType === "privateKey" && !item.privateKeyPath) ||
+      (item.authType === "sshCertificate" &&
+        (!item.privateKeyPath || !item.certificatePath)));
+  const openConnection = (item: ConnectionProfile) =>
+    needsLocalKey(item) ? openConnectionEditor(item) : connect(item);
   const toggleFolder = (id: string) =>
     setExpandedFolders((current) => {
       const next = new Set(current);
@@ -411,7 +350,8 @@ export function ConnectionSidebar({
           <IconButton
             icon={Download}
             label="导入连接"
-            onClick={() => void importConnections()}
+            disabled={importer.busy || importer.active}
+            onClick={() => void importer.choose()}
           />
           <IconButton
             icon={Plus}
@@ -420,6 +360,11 @@ export function ConnectionSidebar({
           />
         </div>
       </div>
+      {importer.status && (
+        <p className="import-result" role="status">
+          {importer.status}
+        </p>
+      )}
       <label className="search-box">
         <Search size={15} />
         <input
@@ -522,7 +467,7 @@ export function ConnectionSidebar({
             }}
             onDrop={(event) => reorderConnection(event, connection.id)}
             onDoubleClick={() =>
-              folderFilter !== "trash" && connect(connection)
+              folderFilter !== "trash" && openConnection(connection)
             }
             onContextMenu={(event) => {
               event.preventDefault();
@@ -532,7 +477,9 @@ export function ConnectionSidebar({
             <button
               className="connection-main"
               aria-disabled={folderFilter === "trash"}
-              onClick={() => folderFilter !== "trash" && connect(connection)}
+              onClick={() =>
+                folderFilter !== "trash" && openConnection(connection)
+              }
             >
               <span className={`protocol-icon ${connection.protocol}`}>
                 <>
@@ -550,13 +497,15 @@ export function ConnectionSidebar({
               <span className="connection-copy">
                 <strong>{connection.name}</strong>
                 <small>
-                  {connection.protocol === "local"
-                    ? `${connection.username} · 本机默认 Shell`
-                    : connection.protocol === "telnet"
-                      ? `${connection.host}:${connection.port} · 未加密`
-                      : connection.protocol === "serial"
-                        ? `${connection.host} · ${connection.port} baud`
-                        : `${connection.username}@${connection.host}:${connection.port}`}
+                  {needsLocalKey(connection)
+                    ? "点击补选本机私钥或证书"
+                    : connection.protocol === "local"
+                      ? `${connection.username} · 本机默认 Shell`
+                      : connection.protocol === "telnet"
+                        ? `${connection.host}:${connection.port} · 未加密`
+                        : connection.protocol === "serial"
+                          ? `${connection.host} · ${connection.port} baud`
+                          : `${connection.username}@${connection.host}:${connection.port}`}
                 </small>
                 {folderFilter === "trash" && (
                   <small className="deleted-at">
@@ -692,81 +641,7 @@ export function ConnectionSidebar({
           }}
         />
       )}
-      {encryptedImportPath && (
-        <Modal title="导入加密备份" onClose={closeEncryptedImport}>
-          <form
-            className="backup-passphrase-panel connection-import-passphrase"
-            onSubmit={importEncryptedConnections}
-          >
-            <div className="backup-passphrase-heading">
-              <KeyRound size={17} />
-              <span>
-                <strong>输入加密备份口令</strong>
-                <small>
-                  已选择 {encryptedImportPath.split(/[\\/]/).at(-1)}
-                  ，请输入导出时设置的口令。
-                </small>
-              </span>
-            </div>
-            <label>
-              <span>备份口令</span>
-              <div className="backup-secret-field">
-                <input
-                  autoFocus
-                  type={showImportPassphrase ? "text" : "password"}
-                  value={importPassphrase}
-                  onChange={(event) => {
-                    setImportPassphrase(event.target.value);
-                    setImportPassphraseError("");
-                  }}
-                  autoComplete="current-password"
-                  aria-invalid={Boolean(importPassphraseError)}
-                  aria-describedby="connection-import-passphrase-help"
-                />
-                <button
-                  type="button"
-                  className="backup-visibility-toggle"
-                  aria-label={showImportPassphrase ? "隐藏口令" : "显示口令"}
-                  onClick={() => setShowImportPassphrase((current) => !current)}
-                >
-                  {showImportPassphrase ? (
-                    <EyeOff size={14} />
-                  ) : (
-                    <Eye size={14} />
-                  )}
-                </button>
-              </div>
-            </label>
-            <div
-              id="connection-import-passphrase-help"
-              className="backup-passphrase-help"
-            >
-              {importPassphraseError ? (
-                <span role="alert">{importPassphraseError}</span>
-              ) : (
-                <small>至少 8 位；CNshell 不会保存或上传此口令。</small>
-              )}
-            </div>
-            <div className="backup-passphrase-actions">
-              <button
-                type="button"
-                className="button secondary"
-                disabled={importBusy}
-                onClick={closeEncryptedImport}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="button primary"
-                disabled={importBusy}
-              >
-                {importBusy ? "正在导入…" : "解密并导入"}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
+      {importer.panel}
     </aside>
   );
 }

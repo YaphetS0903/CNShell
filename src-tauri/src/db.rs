@@ -30,7 +30,7 @@ impl Database {
             .await?;
         // Public releases keep migrations additive so an older app can reopen a database
         // after an updater rollback while still validating every migration it knows.
-        let mut migrations = sqlx::migrate!("./migrations");
+        let mut migrations = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
         migrations.set_ignore_missing(true);
         migrations
             .run(&pool)
@@ -69,50 +69,21 @@ impl Database {
         Ok(count > 0)
     }
 
-    pub async fn sanitize_import_references(
-        &self,
-        input: &mut SaveConnectionInput,
-    ) -> AppResult<()> {
-        if let Some(folder_id) = input.folder_id.as_deref() {
-            let exists: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM folders WHERE id=? AND deleted_at IS NULL",
-            )
-            .bind(folder_id)
-            .fetch_one(&self.pool)
-            .await?;
-            if exists == 0 {
-                input.folder_id = None;
-            }
-        }
-        if let Some(proxy_id) = input.proxy_id.as_deref() {
-            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM proxies WHERE id=?")
-                .bind(proxy_id)
-                .fetch_one(&self.pool)
-                .await?;
-            if exists == 0 {
-                input.proxy_id = None;
-            }
-        }
-        Ok(())
-    }
-
     pub async fn import_connections(
-        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         inputs: &[(SaveConnectionInput, Option<String>)],
     ) -> AppResult<()> {
-        let mut transaction = self.pool.begin().await?;
         for (input, credential_ref) in inputs {
             let now = Utc::now().to_rfc3339();
             let existing =
                 sqlx::query_scalar::<_, String>("SELECT created_at FROM connections WHERE id=?")
                     .bind(&input.id)
-                    .fetch_optional(&mut *transaction)
+                    .fetch_optional(&mut **transaction)
                     .await?;
             let created = existing.unwrap_or_else(|| now.clone());
-            sqlx::query("INSERT INTO connections (id,folder_id,protocol,name,host,port,username,auth_type,credential_ref,private_key_path,certificate_path,host_key_policy,note,tags,encoding,startup_command,proxy_id,environment,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id,protocol=excluded.protocol,name=excluded.name,host=excluded.host,port=excluded.port,username=excluded.username,auth_type=excluded.auth_type,credential_ref=CASE WHEN excluded.protocol='ssh' AND excluded.auth_type IN ('sshAgent','fido2Agent') THEN NULL WHEN connections.auth_type!=excluded.auth_type THEN excluded.credential_ref ELSE COALESCE(excluded.credential_ref,connections.credential_ref) END,private_key_path=excluded.private_key_path,certificate_path=excluded.certificate_path,host_key_policy=excluded.host_key_policy,note=excluded.note,tags=excluded.tags,encoding=excluded.encoding,startup_command=excluded.startup_command,proxy_id=excluded.proxy_id,environment=excluded.environment,updated_at=excluded.updated_at,deleted_at=NULL")
-                .bind(&input.id).bind(&input.folder_id).bind(&input.protocol).bind(&input.name).bind(&input.host).bind(input.port).bind(&input.username).bind(&input.auth_type).bind(credential_ref).bind(&input.private_key_path).bind(&input.certificate_path).bind(&input.host_key_policy).bind(&input.note).bind(serde_json::to_string(&input.tags).unwrap_or_else(|_|"[]".into())).bind(&input.encoding).bind(&input.startup_command).bind(&input.proxy_id).bind(serde_json::to_string(&input.environment).unwrap_or_else(|_|"{}".into())).bind(&created).bind(&now).execute(&mut *transaction).await?;
+            sqlx::query("INSERT INTO connections (id,folder_id,protocol,name,host,port,username,auth_type,credential_ref,private_key_path,certificate_path,host_key_policy,note,tags,encoding,startup_command,proxy_id,environment,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id,protocol=excluded.protocol,name=excluded.name,host=excluded.host,port=excluded.port,username=excluded.username,auth_type=excluded.auth_type,credential_ref=CASE WHEN excluded.protocol='ssh' AND excluded.auth_type IN ('sshAgent','fido2Agent') THEN NULL WHEN connections.auth_type!=excluded.auth_type OR connections.protocol!=excluded.protocol OR connections.host!=excluded.host OR connections.port!=excluded.port OR connections.username!=excluded.username THEN excluded.credential_ref ELSE COALESCE(excluded.credential_ref,connections.credential_ref) END,private_key_path=excluded.private_key_path,certificate_path=excluded.certificate_path,host_key_policy=excluded.host_key_policy,note=excluded.note,tags=excluded.tags,encoding=excluded.encoding,startup_command=excluded.startup_command,proxy_id=excluded.proxy_id,environment=excluded.environment,updated_at=excluded.updated_at,deleted_at=NULL")
+                .bind(&input.id).bind(&input.folder_id).bind(&input.protocol).bind(&input.name).bind(&input.host).bind(input.port).bind(&input.username).bind(&input.auth_type).bind(credential_ref).bind(&input.private_key_path).bind(&input.certificate_path).bind(&input.host_key_policy).bind(&input.note).bind(serde_json::to_string(&input.tags).unwrap_or_else(|_|"[]".into())).bind(&input.encoding).bind(&input.startup_command).bind(&input.proxy_id).bind(serde_json::to_string(&input.environment).unwrap_or_else(|_|"{}".into())).bind(&created).bind(&now).execute(&mut **transaction).await?;
         }
-        transaction.commit().await?;
         Ok(())
     }
 
@@ -792,6 +763,12 @@ fn looks_sensitive(command: &str) -> bool {
 }
 
 pub fn validate_connection(input: &SaveConnectionInput) -> AppResult<()> {
+    validate_profile(input, false)
+}
+
+// Only the importer can persist an incomplete key selection. Normal saves
+// still require local files, and authentication refuses missing key paths.
+pub fn validate_profile(input: &SaveConnectionInput, importing: bool) -> AppResult<()> {
     if input.id.is_empty()
         || input.id.len() > 128
         || input.name.len() > 256
@@ -896,11 +873,14 @@ pub fn validate_connection(input: &SaveConnectionInput) -> AppResult<()> {
     {
         return Err(AppError::Validation("SSH 认证方式无效".into()));
     }
-    if input.auth_type == "privateKey" && input.private_key_path.as_deref().unwrap_or("").is_empty()
+    if !importing
+        && input.auth_type == "privateKey"
+        && input.private_key_path.as_deref().unwrap_or("").is_empty()
     {
         return Err(AppError::Validation("私钥认证必须选择私钥文件".into()));
     }
-    if input.auth_type == "sshCertificate"
+    if !importing
+        && input.auth_type == "sshCertificate"
         && (input.private_key_path.as_deref().unwrap_or("").is_empty()
             || input.certificate_path.as_deref().unwrap_or("").is_empty())
     {
@@ -1945,7 +1925,7 @@ mod tests {
     #[tokio::test]
     async fn every_historical_schema_upgrades_without_data_loss() {
         use std::borrow::Cow;
-        let full = sqlx::migrate!("./migrations");
+        let full = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
         for count in 1..=full.iter().count() {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join(format!("v{count}.sqlite"));

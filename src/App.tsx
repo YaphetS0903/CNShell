@@ -133,7 +133,32 @@ export default function App() {
     }),
   );
   useEffect(() => {
-    void bootstrap();
+    // Keep listening after the settings panel closes, including startup downloads.
+    let active = true;
+    const stop = api.onBackgroundTask((task) => {
+      if (
+        task.status !== "completed" ||
+        !["webdav-sync-read", "webdav-startup-sync"].includes(task.kind)
+      )
+        return;
+      void started
+        .then(() => {
+          if (active) return useAppStore.getState().refreshConnections();
+        })
+        .catch((reason) =>
+          useAppStore.getState().setError(errorMessage(reason)),
+        );
+    });
+    // Register before reading the library to avoid missing an early startup sync.
+    const subscribed = stop.catch((reason) => {
+      if (active) useAppStore.getState().setError(errorMessage(reason));
+      return () => undefined;
+    });
+    const started = subscribed.then(() => (active ? bootstrap() : undefined));
+    return () => {
+      active = false;
+      void subscribed.then((unlisten) => unlisten());
+    };
   }, [bootstrap]);
   useEffect(() => {
     if (

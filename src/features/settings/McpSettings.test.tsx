@@ -1,8 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
-import type { ConnectionProfile, McpApprovalRule, McpClient, McpClientConfig, McpStatus } from "../../types";
+import type {
+  ConnectionProfile,
+  McpApprovalRule,
+  McpClient,
+  McpClientConfig,
+  McpStatus,
+} from "../../types";
 import { McpSettings } from "./McpSettings";
 
 const status: McpStatus = {
@@ -19,21 +25,43 @@ const status: McpStatus = {
 };
 
 const client: McpClient = {
-  id: "client-1", name: "Codex", status: "active",
-  executablePath: null, executableSha256: null,
-  createdAt: "2026-07-21T00:00:00Z", updatedAt: "2026-07-21T00:00:00Z",
-  lastUsedAt: null, revokedAt: null,
+  id: "client-1",
+  name: "Codex",
+  status: "active",
+  executablePath: null,
+  executableSha256: null,
+  createdAt: "2026-07-21T00:00:00Z",
+  updatedAt: "2026-07-21T00:00:00Z",
+  lastUsedAt: null,
+  revokedAt: null,
   showHostnames: true,
-  connectionIds: ["server-1"], tools: ["cnshell_list_connections"],
+  connectionIds: ["server-1"],
+  tools: ["cnshell_list_connections"],
   remoteRoot: "/srv/app",
 };
 
 const connection: ConnectionProfile = {
-  id: "server-1", folderId: null, protocol: "ssh", name: "测试服务器",
-  host: "example.test", port: 22, username: "ubuntu", authType: "sshAgent",
-  privateKeyPath: null, certificatePath: null, hostKeyPolicy: "strict", note: "",
-  tags: [], encoding: "UTF-8", startupCommand: null, proxyId: null, environment: {},
-  hasCredential: false, createdAt: "", updatedAt: "", lastConnectedAt: null,
+  id: "server-1",
+  folderId: null,
+  protocol: "ssh",
+  name: "测试服务器",
+  host: "example.test",
+  port: 22,
+  username: "ubuntu",
+  authType: "sshAgent",
+  privateKeyPath: null,
+  certificatePath: null,
+  hostKeyPolicy: "strict",
+  note: "",
+  tags: [],
+  encoding: "UTF-8",
+  startupCommand: null,
+  proxyId: null,
+  environment: {},
+  hasCredential: false,
+  createdAt: "",
+  updatedAt: "",
+  lastConnectedAt: null,
 };
 
 const approvalRule: McpApprovalRule = {
@@ -70,20 +98,28 @@ describe("McpSettings", () => {
   });
 
   it("saves hostname visibility only for the selected client", async () => {
-    const save = vi.spyOn(api, "mcpSaveClientGrants").mockImplementation(async () => client);
+    const save = vi
+      .spyOn(api, "mcpSaveClientGrants")
+      .mockImplementation(async () => client);
     const user = userEvent.setup();
     render(<McpSettings connections={[connection]} onError={vi.fn()} />);
 
     await user.click(await screen.findByRole("button", { name: /^Codex/ }));
-    const privacy = await screen.findByRole("checkbox", { name: "允许此客户端看到主机地址和用户名" });
+    const privacy = await screen.findByRole("checkbox", {
+      name: "允许此客户端看到主机地址和用户名",
+    });
     expect(privacy).toBeChecked();
     await user.click(privacy);
-    await user.click(screen.getByRole("button", { name: "保存授权并生成配置" }));
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({
-      clientId: "client-1",
-      showHostnames: false,
-      remoteRoot: "/srv/app",
-    }));
+    await user.click(
+      screen.getByRole("button", { name: "保存授权并生成配置" }),
+    );
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clientId: "client-1",
+        showHostnames: false,
+        remoteRoot: "/srv/app",
+      }),
+    );
   });
 
   it("confirms saved grants and brings the generated client configuration into view", async () => {
@@ -93,32 +129,43 @@ describe("McpSettings", () => {
       value: scrollIntoView,
     });
     vi.spyOn(api, "mcpSaveClientGrants").mockResolvedValue(client);
-    vi.spyOn(api, "mcpListClients").mockResolvedValueOnce([client]).mockResolvedValue([{ ...client }]);
+    vi.spyOn(api, "mcpListClients")
+      .mockResolvedValueOnce([client])
+      .mockResolvedValue([{ ...client }]);
     const user = userEvent.setup();
     render(<McpSettings connections={[connection]} onError={vi.fn()} />);
 
     await user.click(await screen.findByRole("button", { name: /^Codex/ }));
-    await user.click(screen.getByRole("button", { name: "保存授权并生成配置" }));
+    await user.click(
+      screen.getByRole("button", { name: "保存授权并生成配置" }),
+    );
 
-    expect(await screen.findByRole("status")).toHaveTextContent("授权已保存，客户端配置已生成。");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "授权已保存，客户端配置已生成。",
+    );
     expect(screen.getByText("客户端配置")).toBeVisible();
     expect(api.mcpClientConfig).toHaveBeenCalledWith(client.id);
     await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
   });
 
-  it.each(["light", "dark"])("renders controls with the %s theme tokens", async (theme) => {
-    document.documentElement.dataset.theme = theme;
-    render(<McpSettings connections={[connection]} onError={vi.fn()} />);
-    expect(await screen.findByText("Broker 正在运行")).toBeVisible();
-    expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "启用 MCP" })).toBeChecked();
-    expect(screen.getByText("0.2.0-beta.11")).toBeVisible();
-    expect(screen.getByText("/tmp/cnshell/mcp-broker.json")).toBeVisible();
-    delete document.documentElement.dataset.theme;
-  });
+  it.each(["light", "dark"])(
+    "renders controls with the %s theme tokens",
+    async (theme) => {
+      document.documentElement.dataset.theme = theme;
+      render(<McpSettings connections={[connection]} onError={vi.fn()} />);
+      expect(await screen.findByText("Broker 正在运行")).toBeVisible();
+      expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
+      expect(screen.getByRole("checkbox", { name: "启用 MCP" })).toBeChecked();
+      expect(screen.getByText("0.2.0-beta.11")).toBeVisible();
+      expect(screen.getByText("/tmp/cnshell/mcp-broker.json")).toBeVisible();
+      delete document.documentElement.dataset.theme;
+    },
+  );
 
   it("lists and revokes a saved exact command rule", async () => {
-    vi.mocked(api.mcpListApprovalRules).mockResolvedValueOnce([approvalRule]).mockResolvedValue([]);
+    vi.mocked(api.mcpListApprovalRules)
+      .mockResolvedValueOnce([approvalRule])
+      .mockResolvedValue([]);
     const revoke = vi.spyOn(api, "mcpRevokeApprovalRule").mockResolvedValue();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
@@ -126,7 +173,9 @@ describe("McpSettings", () => {
 
     await user.click(await screen.findByRole("button", { name: /^Codex/ }));
     expect(await screen.findByText(approvalRule.targetSummary)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "撤销精确规则 测试服务器" }));
+    await user.click(
+      screen.getByRole("button", { name: "撤销精确规则 测试服务器" }),
+    );
     expect(revoke).toHaveBeenCalledWith(approvalRule.id);
   });
 
@@ -135,7 +184,11 @@ describe("McpSettings", () => {
     const user = userEvent.setup();
     render(<McpSettings connections={[connection]} onError={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: /^Codex/ }));
-    await user.click(screen.getByRole("checkbox", { name: "创建持久授权（仅用于这一个客户端，可随时撤销）" }));
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "创建持久授权（仅用于这一个客户端，可随时撤销）",
+      }),
+    );
     await user.click(screen.getByRole("button", { name: "授权上传文件" }));
     expect(create).toHaveBeenCalledWith("client-1", "upload", "file", true);
   });
@@ -148,4 +201,47 @@ describe("McpSettings", () => {
     expect(await screen.findByText("复制 Claude / 通用 JSON")).toBeVisible();
     expect(screen.getByText(clientConfig.selfCheckCommand)).toBeVisible();
   });
+
+  it.each(["load", "save"])(
+    "ignores a late %s after switching clients",
+    async (mode) => {
+      const second = {
+        ...client,
+        id: "second",
+        name: "Other",
+        remoteRoot: "/other",
+      };
+      vi.mocked(api.mcpListClients).mockResolvedValue([client, second]);
+      let finish!: () => void;
+      if (mode === "save") {
+        vi.spyOn(api, "mcpSaveClientGrants").mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(client);
+            }),
+        );
+      } else {
+        vi.mocked(api.mcpClientConfig).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(clientConfig);
+            }),
+        );
+      }
+      const user = userEvent.setup();
+      render(<McpSettings connections={[connection]} onError={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: /^Codex/ }));
+      await user.click(
+        screen.getByRole("button", {
+          name: mode === "save" ? "保存授权并生成配置" : "查看现有配置",
+        }),
+      );
+      await user.click(screen.getByRole("button", { name: /^Other/ }));
+      await act(async () => {
+        finish();
+      });
+      expect(screen.getByDisplayValue("/other")).toBeVisible();
+      expect(screen.queryByText(clientConfig.codexToml)).toBeNull();
+    },
+  );
 });

@@ -476,6 +476,8 @@ pub fn run() {
             commands::workspace_load,
             commands::connection_export,
             commands::connection_export_one,
+            commands::connection_import_preview,
+            commands::connection_snapshots,
             commands::connection_import,
             commands::monitor_snapshot,
             commands::monitor_process_signal,

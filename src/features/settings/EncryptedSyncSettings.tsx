@@ -7,6 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { describeImport } from "../connections/useConnectionImport";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import type { SyncOptions, SyncResult, TouchIdSyncStatus } from "../../types";
@@ -14,7 +15,9 @@ import { usePlatformCapabilities } from "../../lib/platform";
 
 export function EncryptedSyncSettings({
   onError,
+  onChanged,
 }: {
+  onChanged?: () => Promise<void>;
   onError: (message: string) => void;
 }) {
   const platform = usePlatformCapabilities();
@@ -76,6 +79,7 @@ export function EncryptedSyncSettings({
       )
     )
       return;
+    setResult(null);
     setBusy(true);
     try {
       setLastDirection("write");
@@ -95,6 +99,7 @@ export function EncryptedSyncSettings({
       )
     )
       return;
+    setResult(null);
     setTouchBusy(true);
     try {
       setLastDirection("write");
@@ -106,16 +111,14 @@ export function EncryptedSyncSettings({
     }
   };
   const pull = async () => {
-    if (
-      !confirm(
-        "从同步目录导入连接？同 ID 的本地连接不会被覆盖，将保留为双方冲突副本。",
-      )
-    )
+    if (!confirm("从同步目录导入连接？相同内容将跳过，有差异时保留双方。"))
       return;
+    setResult(null);
     setBusy(true);
     try {
       setLastDirection("read");
       setResult(await api.readEncryptedSync(folder, passphrase));
+      await onChanged?.();
       setPassphrase("");
     } catch (error) {
       onError(errorMessage(error));
@@ -126,14 +129,16 @@ export function EncryptedSyncSettings({
   const touchPull = async () => {
     if (
       !confirm(
-        `使用${biometric}解锁并从同步目录导入连接？同 ID 的本地连接不会被覆盖，将保留为双方冲突副本。`,
+        `使用${biometric}解锁并从同步目录导入连接？相同内容将跳过，有差异时保留双方。`,
       )
     )
       return;
+    setResult(null);
     setTouchBusy(true);
     try {
       setLastDirection("read");
       setResult(await api.readEncryptedSyncWithTouchId(folder));
+      await onChanged?.();
     } catch (error) {
       onError(errorMessage(error));
     } finally {
@@ -141,6 +146,7 @@ export function EncryptedSyncSettings({
     }
   };
   const saveTouchId = async () => {
+    setResult(null);
     setTouchBusy(true);
     try {
       setTouchStatus(await api.saveTouchIdSyncKey(folder, passphrase));
@@ -158,6 +164,7 @@ export function EncryptedSyncSettings({
       )
     )
       return;
+    setResult(null);
     setTouchBusy(true);
     try {
       await api.deleteTouchIdSyncKey(folder);
@@ -215,7 +222,7 @@ export function EncryptedSyncSettings({
                 className="button secondary"
                 disabled={
                   !touchStatus.supported ||
-                  passphrase.length < 8 ||
+                  Array.from(passphrase).length < 8 ||
                   busy ||
                   touchBusy
                 }
@@ -247,7 +254,14 @@ export function EncryptedSyncSettings({
             type="checkbox"
             checked={options.includeHosts}
             onChange={(event) =>
-              setOptions({ ...options, includeHosts: event.target.checked })
+              setOptions({
+                ...options,
+                includeHosts: event.target.checked,
+                includeCredentials:
+                  event.target.checked && options.includeCredentials,
+                includePrivateKeyPaths:
+                  event.target.checked && options.includePrivateKeyPaths,
+              })
             }
           />
           <span>同步主机资料</span>
@@ -281,10 +295,19 @@ export function EncryptedSyncSettings({
           <span>同步{platform.credentialStoreName}凭据（默认关闭）</span>
         </label>
       </div>
+      {!options.includeHosts && (
+        <small>勾选“同步主机资料”后才可生成加密包。导入不受影响。</small>
+      )}
       <div className="backup-actions">
         <button
           className="button secondary"
-          disabled={!folder || passphrase.length < 8 || busy}
+          disabled={
+            !folder ||
+            Array.from(passphrase).length < 8 ||
+            busy ||
+            touchBusy ||
+            !options.includeHosts
+          }
           onClick={() => void sync()}
         >
           <LockKeyhole size={14} />
@@ -292,7 +315,7 @@ export function EncryptedSyncSettings({
         </button>
         <button
           className="button secondary"
-          disabled={!folder || passphrase.length < 8 || busy}
+          disabled={!folder || !passphrase || busy || touchBusy}
           onClick={() => void pull()}
         >
           用手动口令导入加密包
@@ -300,7 +323,12 @@ export function EncryptedSyncSettings({
         {touchStatus?.saved && (
           <button
             className="button secondary"
-            disabled={!touchStatus.supported || busy || touchBusy}
+            disabled={
+              !touchStatus.supported ||
+              busy ||
+              touchBusy ||
+              !options.includeHosts
+            }
             onClick={() => void touchSync()}
           >
             <Fingerprint size={14} />
@@ -322,7 +350,9 @@ export function EncryptedSyncSettings({
           <strong>
             {lastDirection === "write"
               ? `加密包已生成，包含 ${result.connectionCount} 个连接`
-              : `导入完成，共处理 ${result.connectionCount} 个连接`}
+              : result.summary
+                ? "导入完成，" + describeImport(result.summary)
+                : `导入完成，共处理 ${result.connectionCount} 个连接`}
           </strong>
           <code>{result.path}</code>
           {result.conflictCopy && (

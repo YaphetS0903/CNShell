@@ -54,10 +54,31 @@ it("imports an encrypted backup without relying on a system prompt", async () =>
   vi.spyOn(api, "isDesktop").mockReturnValue(true);
   vi.spyOn(api, "listFolders").mockResolvedValue([]);
   vi.spyOn(api, "listConnections").mockResolvedValue([]);
+  vi.spyOn(api, "previewConnections")
+    .mockRejectedValueOnce(new Error("该备份已加密，请输入导出口令"))
+    .mockResolvedValueOnce({
+      revision: "v1",
+      names: Array(2).fill("test"),
+      conflicts: [],
+      deletedCount: 0,
+      folderCount: 0,
+      proxyCount: 0,
+      credentialCount: 0,
+      missingKeys: 0,
+      incompatible: 0,
+    });
   const importConnections = vi
     .spyOn(api, "importConnections")
-    .mockRejectedValueOnce(new Error("该备份已加密，请输入导出口令"))
-    .mockResolvedValueOnce(2);
+    .mockResolvedValueOnce({
+      added: 2,
+      replaced: 0,
+      skipped: 0,
+      copied: 0,
+      missingKeys: 0,
+      missingPasswords: 0,
+      missingReferences: 0,
+      incompatible: 0,
+    });
   const prompt = vi.spyOn(window, "prompt");
   useAppStore.setState({ connections: [], error: null });
   const user = userEvent.setup();
@@ -67,12 +88,15 @@ it("imports an encrypted backup without relying on a system prompt", async () =>
 
   const modal = await screen.findByRole("dialog", { name: "导入加密备份" });
   await user.type(screen.getByLabelText("备份口令"), "portable-secret");
-  await user.click(screen.getByRole("button", { name: "解密并导入" }));
+  await user.click(screen.getByRole("button", { name: "解密并预览" }));
+  expect(importConnections).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "确认导入" }));
 
   await waitFor(() =>
-    expect(importConnections).toHaveBeenNthCalledWith(
-      2,
-      "C:\\Users\\test\\connections.cnshell.json",
+    expect(importConnections).toHaveBeenCalledWith(
+      { path: "C:\\Users\\test\\connections.cnshell.json" },
+      "v1",
+      "skip",
       "portable-secret",
     ),
   );

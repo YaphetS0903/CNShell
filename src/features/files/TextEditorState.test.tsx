@@ -159,3 +159,24 @@ it("closes a clean document without a discard prompt", async () => {
   expect(confirm).not.toHaveBeenCalled();
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+it("keeps editing locked until a failed initial read succeeds", async () => {
+  vi.mocked(api.openText).mockRejectedValueOnce(new Error("模拟读取失败"));
+  render(<TextEditor sessionId="demo" path="/file.txt" onClose={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("模拟读取失败");
+  expect(screen.queryByLabelText("远程文本内容")).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存到服务器" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+  const editor = await screen.findByLabelText("远程文本内容");
+  expect(editor).toHaveValue("base");
+  fireEvent.change(editor, { target: { value: "changed" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存到服务器" }));
+  await waitFor(() =>
+    expect(api.saveText).toHaveBeenCalledWith(
+      "demo",
+      "/file.txt",
+      "changed",
+      10,
+    ),
+  );
+});

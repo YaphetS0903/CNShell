@@ -686,6 +686,7 @@ export const TerminalView = forwardRef<
               <div className="terminal-context-separator" role="separator" />
               <button
                 role="menuitem"
+                aria-label={`${bottomPanelOpen ? "隐藏" : "显示"}底部工具面板${bottomPanelShortcut ? " " + bottomPanelShortcut : ""}`}
                 onClick={() => {
                   onToggleBottomPanel();
                   setContextMenu(null);

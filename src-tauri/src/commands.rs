@@ -36,6 +36,7 @@ pub async fn folder_save(
 }
 #[tauri::command]
 pub async fn folder_delete(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::backup::snapshot(&state.db, "删除分组前").await?;
     state.db.delete_folder(&id).await
 }
 #[tauri::command]
@@ -69,6 +70,9 @@ pub async fn connection_save(
     let previous_bookmark = crate::bookmark::load(&input.id)?;
     let previous_certificate_bookmark = crate::bookmark::load_certificate(&input.id)?;
     let existing = state.db.get_connection(&input.id).await.ok();
+    if existing.is_some() {
+        crate::backup::snapshot(&state.db, "修改连接前").await?;
+    }
     if input.protocol == "rdp"
         && input.credential.as_deref().unwrap_or("").is_empty()
         && !existing
@@ -238,6 +242,7 @@ pub async fn connection_duplicate(
     new_name: String,
 ) -> AppResult<ConnectionProfile> {
     let source = state.db.get_connection(&id).await?;
+    let has_credential = source.has_credential;
     let input = duplicate_input(source, new_id.clone(), new_name)?;
     crate::db::validate_connection(&input)?;
     if state.db.connection_id_exists(&new_id).await? {
@@ -309,6 +314,9 @@ pub async fn connection_duplicate(
             return Err(error);
         }
     }
+    if !has_credential {
+        return Ok(saved);
+    }
     let secret = match crate::ssh::load_credential(&id) {
         Ok(secret) => secret,
         Err(error) => {
@@ -351,6 +359,7 @@ pub async fn connection_duplicate(
 
 #[tauri::command]
 pub async fn connection_delete(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::backup::snapshot(&state.db, "删除连接前").await?;
     state.sessions.invalidate_transport(&id);
     state.db.delete_connection(&id).await
 }
@@ -2694,6 +2703,7 @@ pub async fn proxy_save(
 }
 #[tauri::command]
 pub async fn proxy_delete(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::backup::snapshot(&state.db, "删除代理前").await?;
     state.sessions.clear_transports();
     let key_id = format!("proxy:{id}");
     let previous = crate::ssh::load_credential(&key_id)?;
@@ -2817,12 +2827,46 @@ pub async fn connection_export_one(
     crate::backup::export_one(&state.db, &id, &path).await
 }
 #[tauri::command]
+pub async fn connection_snapshots(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<ConnectionSnapshot>> {
+    crate::backup::history(&state.db).await
+}
+#[tauri::command]
+pub async fn connection_import_preview(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    snapshot_id: Option<String>,
+    passphrase: Option<String>,
+) -> AppResult<ImportPreview> {
+    crate::backup::preview(
+        &state.db,
+        path.as_deref(),
+        snapshot_id.as_deref(),
+        passphrase.as_deref(),
+    )
+    .await
+}
+#[tauri::command]
 pub async fn connection_import(
     state: State<'_, AppState>,
-    path: String,
+    path: Option<String>,
+    snapshot_id: Option<String>,
     passphrase: Option<String>,
-) -> AppResult<usize> {
-    crate::backup::import(&state.db, &path, passphrase.as_deref()).await
+    revision: String,
+    policy: crate::backup::Policy,
+) -> AppResult<ImportSummary> {
+    let summary = crate::backup::apply(
+        &state.db,
+        path.as_deref(),
+        snapshot_id.as_deref(),
+        passphrase.as_deref(),
+        &revision,
+        policy,
+    )
+    .await?;
+    state.sessions.clear_transports();
+    Ok(summary)
 }
 
 #[tauri::command]

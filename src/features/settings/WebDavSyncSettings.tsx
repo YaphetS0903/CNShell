@@ -1,6 +1,7 @@
 import { Cloud, CloudDownload, CloudUpload, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconButton } from "../../components/IconButton";
+import { describeImport } from "../connections/useConnectionImport";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import type {
@@ -85,6 +86,9 @@ export function WebDavSyncSettings({
     setUrl(profile.url);
     setUsername(profile.username);
     setPassword("");
+    setPassphrase("");
+    setProgress(null);
+    setTask(null);
     setSyncOnStartup(profile.syncOnStartup);
     setStartupPassphrase("");
     setOptions(profile.syncOptions);
@@ -108,16 +112,21 @@ export function WebDavSyncSettings({
   useEffect(() => {
     if (!task || ["completed", "failed", "cancelled"].includes(task.status))
       return;
+    let active = true;
     const timer = window.setInterval(() => {
       void api
         .getTask(task.id)
         .then((next) => {
+          if (!active) return;
           setTask(next);
           if (next.status === "completed") setResult(next.result as SyncResult);
         })
         .catch((error) => onError(errorMessage(error)));
     }, 400);
-    return () => window.clearInterval(timer);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [task, onError]);
   useEffect(() => {
     let active = true;
@@ -127,7 +136,8 @@ export function WebDavSyncSettings({
         if (active && next.profileId === selectedId) setProgress(next);
       })
       .then((stop) => {
-        unlisten = stop;
+        if (active) unlisten = stop;
+        else stop();
       });
     return () => {
       active = false;
@@ -141,6 +151,9 @@ export function WebDavSyncSettings({
     setUrl("");
     setUsername("");
     setPassword("");
+    setPassphrase("");
+    setProgress(null);
+    setTask(null);
     setSyncOnStartup(false);
     setStartupPassphrase("");
     setOptions(defaultOptions);
@@ -188,11 +201,12 @@ export function WebDavSyncSettings({
     }
   };
   const run = async (direction: "write" | "read") => {
-    if (!selectedId || passphrase.length < 8) {
+    if (!selectedId || Array.from(passphrase).length < 8) {
       onError("请选择 WebDAV 配置并输入至少 8 位同步口令");
       return;
     }
     if (
+      direction === "write" &&
       options.includeCredentials &&
       !confirm(
         `${platform.credentialStoreName}凭据会在本机加密后上传，服务端只看到密文。确认继续？`,
@@ -272,7 +286,7 @@ export function WebDavSyncSettings({
         </label>
       </div>
       <label>
-        <span>同步口令（至少 8 位；默认不保存）</span>
+        <span>同步口令（至少 8 位，默认不保存）</span>
         <input
           type="password"
           value={passphrase}
@@ -312,7 +326,14 @@ export function WebDavSyncSettings({
             type="checkbox"
             checked={options.includeHosts}
             onChange={(event) =>
-              setOptions({ ...options, includeHosts: event.target.checked })
+              setOptions({
+                ...options,
+                includeHosts: event.target.checked,
+                includeCredentials:
+                  event.target.checked && options.includeCredentials,
+                includePrivateKeyPaths:
+                  event.target.checked && options.includePrivateKeyPaths,
+              })
             }
           />
           <span>同步主机资料</span>
@@ -346,6 +367,9 @@ export function WebDavSyncSettings({
           <span>同步{platform.credentialStoreName}凭据</span>
         </label>
       </div>
+      {!options.includeHosts && (
+        <small>勾选“同步主机资料”后才能上传，避免覆盖已有同步包。</small>
+      )}
       <div className="backup-actions">
         <button className="button secondary" onClick={() => void save()}>
           <Save size={14} /> 保存配置
@@ -353,6 +377,7 @@ export function WebDavSyncSettings({
         <button
           className="button secondary"
           disabled={
+            !options.includeHosts ||
             !selectedId ||
             (!!task &&
               !["completed", "failed", "cancelled"].includes(task.status))
@@ -395,8 +420,11 @@ export function WebDavSyncSettings({
       )}
       {result && (
         <p className="muted-copy" aria-live="polite">
-          {lastDirection === "write" ? "上传完成" : "下载导入完成"}：处理了{" "}
-          {result.connectionCount} 条连接，文件位于 {result.path}
+          {lastDirection === "write" ? "上传完成" : "下载导入完成"}，
+          {result.summary
+            ? describeImport(result.summary)
+            : `处理了 ${result.connectionCount} 条连接`}
+          ，文件位于 {result.path}
           {result.conflictCopy ? `；冲突副本：${result.conflictCopy}` : ""}
         </p>
       )}

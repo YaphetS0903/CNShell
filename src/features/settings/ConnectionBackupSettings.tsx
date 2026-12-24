@@ -1,17 +1,20 @@
 import {
   Download,
+  History,
   Eye,
   EyeOff,
   KeyRound,
   ShieldAlert,
   Upload,
 } from "lucide-react";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { save } from "@tauri-apps/plugin-dialog";
 import { type FormEvent, useState } from "react";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 
-type PassphraseMode = "export" | "import";
+import { useConnectionImport } from "../connections/useConnectionImport";
+import type { ConnectionSnapshot } from "../../generated/ipc";
+import { useSettingsModuleDraftState } from "./settings-module-draft";
 
 export function ConnectionBackupSettings({
   onChanged,
@@ -22,17 +25,18 @@ export function ConnectionBackupSettings({
 }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-  const [passphraseMode, setPassphraseMode] = useState<PassphraseMode | null>(
-    null,
-  );
+  const [exporting, setExporting] = useState(false);
+  const [history, setHistory] = useState<ConnectionSnapshot[] | null>(null);
+  const importer = useConnectionImport(async () => {
+    setHistory(null);
+    await onChanged();
+  }, onError);
+  useSettingsModuleDraftState(exporting || importer.active);
+  const blocked = busy || importer.busy || importer.active;
   const [passphrase, setPassphrase] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [showPassphrase, setShowPassphrase] = useState(false);
   const [passphraseError, setPassphraseError] = useState("");
-  const [pendingImportPath, setPendingImportPath] = useState<string | null>(
-    null,
-  );
-
   const clearPassphrase = () => {
     setPassphrase("");
     setConfirmation("");
@@ -42,8 +46,7 @@ export function ConnectionBackupSettings({
 
   const closePassphraseForm = () => {
     clearPassphrase();
-    setPassphraseMode(null);
-    setPendingImportPath(null);
+    setExporting(false);
   };
 
   const exportData = async () => {
@@ -52,6 +55,7 @@ export function ConnectionBackupSettings({
       return;
     }
     closePassphraseForm();
+    importer.clearStatus();
     setBusy(true);
     try {
       const path = await save({
@@ -73,14 +77,14 @@ export function ConnectionBackupSettings({
       return;
     }
     clearPassphrase();
-    setPendingImportPath(null);
-    setPassphraseMode("export");
+    setExporting(true);
     setStatus("");
+    importer.clearStatus();
   };
 
   const exportEncrypted = async (event: FormEvent) => {
     event.preventDefault();
-    if (passphrase.length < 8) {
+    if (Array.from(passphrase).length < 8) {
       setPassphraseError("请输入至少 8 位口令");
       return;
     }
@@ -105,54 +109,16 @@ export function ConnectionBackupSettings({
     }
   };
 
-  const importData = async () => {
-    if (!api.isDesktop()) {
-      onError("导入需要运行桌面版");
+  const showHistory = async () => {
+    if (history) {
+      setHistory(null);
       return;
     }
-    closePassphraseForm();
-    setBusy(true);
-    let path: string | null = null;
-    try {
-      path = await open({
-        multiple: false,
-        filters: [{ name: "CNshell 备份", extensions: ["json"] }],
-      });
-      if (!path) return;
-      const count = await api.importConnections(path);
-      await onChanged();
-      setStatus(`已从备份导入 ${count} 条连接`);
-    } catch (error) {
-      const message = errorMessage(error);
-      if (!message.includes("口令")) {
-        onError(message);
-        return;
-      }
-      if (!path) return;
-      setPendingImportPath(path);
-      setPassphraseMode("import");
-      setStatus("");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const importEncrypted = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!pendingImportPath) return;
-    if (passphrase.length < 8) {
-      setPassphraseError("请输入导出时设置的至少 8 位口令");
-      return;
-    }
-    setPassphraseError("");
     setBusy(true);
     try {
-      const count = await api.importConnections(pendingImportPath, passphrase);
-      await onChanged();
-      closePassphraseForm();
-      setStatus(`已从加密备份导入 ${count} 条连接`);
-    } catch (error) {
-      setPassphraseError(errorMessage(error));
+      setHistory(await api.connectionSnapshots());
+    } catch (reason) {
+      onError(errorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -164,12 +130,13 @@ export function ConnectionBackupSettings({
         连接库备份
       </h3>
       <p className="muted-copy">
-        普通导出不包含密码。包含凭据的备份使用 Argon2id 与 AES-256-GCM 加密。
+        可迁移连接、分组、代理和 RDP 设置。普通导出不含密码。含凭据的备份使用
+        Argon2id 与 AES-256-GCM 加密，私钥文件与映射目录需在目标电脑重新选择。
       </p>
       <div className="backup-actions">
         <button
           className="button secondary"
-          disabled={busy}
+          disabled={blocked}
           onClick={() => void exportData()}
         >
           <Upload size={14} />
@@ -177,7 +144,7 @@ export function ConnectionBackupSettings({
         </button>
         <button
           className="button secondary"
-          disabled={busy}
+          disabled={blocked}
           onClick={startEncryptedExport}
         >
           <KeyRound size={14} />
@@ -185,37 +152,62 @@ export function ConnectionBackupSettings({
         </button>
         <button
           className="button secondary"
-          disabled={busy}
-          onClick={() => void importData()}
+          disabled={blocked}
+          onClick={() => {
+            closePassphraseForm();
+            setStatus("");
+            void importer.choose();
+          }}
         >
           <Download size={14} />
           导入备份
         </button>
-      </div>
-      {passphraseMode && (
-        <form
-          className="backup-passphrase-panel"
-          onSubmit={
-            passphraseMode === "export" ? exportEncrypted : importEncrypted
-          }
+        <button
+          className="button secondary"
+          disabled={blocked}
+          onClick={() => void showHistory()}
+          aria-expanded={!!history}
         >
+          <History size={14} />
+          历史快照
+        </button>
+      </div>
+      {history && !importer.active && (
+        <div className="connection-history">
+          <small>
+            修改或删除连接、删除分组或代理、导入前自动保存，最多保留 10
+            份本机配置。快照不含密码，点击可预览恢复。
+          </small>
+          {!history.length && <small>暂无历史快照</small>}
+          {history.map((item) => (
+            <button
+              key={item.id}
+              className="button secondary"
+              disabled={blocked}
+              onClick={() => {
+                closePassphraseForm();
+                setStatus("");
+                void importer.inspect({ snapshotId: item.id });
+              }}
+            >
+              {new Date(item.createdAt).toLocaleString()} · {item.reason} ·{" "}
+              {item.connectionCount} 条
+            </button>
+          ))}
+        </div>
+      )}
+      {importer.panel}
+      {exporting && (
+        <form className="backup-passphrase-panel" onSubmit={exportEncrypted}>
           <div className="backup-passphrase-heading">
             <KeyRound size={17} />
             <span>
-              <strong>
-                {passphraseMode === "export"
-                  ? "设置加密备份口令"
-                  : "输入加密备份口令"}
-              </strong>
-              <small>
-                {passphraseMode === "export"
-                  ? "此口令用于在另一台电脑解密凭据，请妥善保管。"
-                  : "请输入在导出这份备份时设置的口令。"}
-              </small>
+              <strong>设置加密备份口令</strong>
+              <small>此口令用于在另一台电脑解密凭据，请妥善保管。</small>
             </span>
           </div>
           <label>
-            <span>{passphraseMode === "export" ? "导出口令" : "备份口令"}</span>
+            <span>导出口令</span>
             <div className="backup-secret-field">
               <input
                 autoFocus
@@ -225,11 +217,7 @@ export function ConnectionBackupSettings({
                   setPassphrase(event.target.value);
                   setPassphraseError("");
                 }}
-                autoComplete={
-                  passphraseMode === "export"
-                    ? "new-password"
-                    : "current-password"
-                }
+                autoComplete="new-password"
                 aria-invalid={Boolean(passphraseError)}
                 aria-describedby="backup-passphrase-help"
               />
@@ -243,29 +231,27 @@ export function ConnectionBackupSettings({
               </button>
             </div>
           </label>
-          {passphraseMode === "export" && (
-            <label>
-              <span>确认口令</span>
-              <input
-                type={showPassphrase ? "text" : "password"}
-                value={confirmation}
-                onChange={(event) => {
-                  setConfirmation(event.target.value);
-                  setPassphraseError("");
-                }}
-                autoComplete="new-password"
-                aria-invalid={Boolean(passphraseError)}
-              />
-            </label>
-          )}
+          <label>
+            <span>确认口令</span>
+            <input
+              type={showPassphrase ? "text" : "password"}
+              value={confirmation}
+              onChange={(event) => {
+                setConfirmation(event.target.value);
+                setPassphraseError("");
+              }}
+              autoComplete="new-password"
+              aria-invalid={Boolean(passphraseError)}
+            />
+          </label>
           <div id="backup-passphrase-help" className="backup-passphrase-help">
             {passphraseError ? (
               <span role="alert">{passphraseError}</span>
             ) : (
               <small>
                 至少 8 位；CNshell 不会保存或上传此口令。
-                {passphraseMode === "export" &&
-                  " 首次迁移旧凭据时，macOS 可能逐条询问钥匙串授权；完成后将集中为一次授权。"}
+                首次迁移旧凭据时，macOS
+                可能逐条询问钥匙串授权。中断后可继续，已迁移的凭据将集中读取。
               </small>
             )}
           </div>
@@ -273,24 +259,20 @@ export function ConnectionBackupSettings({
             <button
               type="button"
               className="button secondary"
-              disabled={busy}
+              disabled={blocked}
               onClick={closePassphraseForm}
             >
               取消
             </button>
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy
-                ? "处理中…"
-                : passphraseMode === "export"
-                  ? "选择保存位置并导出"
-                  : "解密并导入"}
+            <button type="submit" className="button primary" disabled={blocked}>
+              {busy ? "处理中…" : "选择保存位置并导出"}
             </button>
           </div>
         </form>
       )}
-      {status && (
+      {(importer.status || status) && (
         <p className="muted-copy" role="status">
-          {status}
+          {importer.status || status}
         </p>
       )}
     </section>

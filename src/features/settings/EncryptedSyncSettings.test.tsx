@@ -41,13 +41,11 @@ describe("EncryptedSyncSettings Touch ID vault", () => {
       saved: false,
       message: "可使用 Touch ID",
     });
-    const save = vi
-      .spyOn(api, "saveTouchIdSyncKey")
-      .mockResolvedValue({
-        supported: true,
-        saved: true,
-        message: "已保存同步口令",
-      });
+    const save = vi.spyOn(api, "saveTouchIdSyncKey").mockResolvedValue({
+      supported: true,
+      saved: true,
+      message: "已保存同步口令",
+    });
     const user = userEvent.setup();
     render(<EncryptedSyncSettings onError={vi.fn()} />);
 
@@ -102,5 +100,32 @@ describe("EncryptedSyncSettings Touch ID vault", () => {
     expect(
       await screen.findByText("加密包已生成，包含 2 个连接"),
     ).toBeInTheDocument();
+  });
+
+  it("prevents empty writes while allowing import and refreshes after success", async () => {
+    vi.spyOn(api, "touchIdSyncStatus").mockResolvedValue({
+      supported: false,
+      saved: false,
+      message: "test",
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(api, "readEncryptedSync").mockResolvedValue({
+      path: "/example",
+      connectionCount: 1,
+      encrypted: true,
+      conflictCopy: null,
+    });
+    const changed = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<EncryptedSyncSettings onChanged={changed} onError={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "选择" }));
+    await user.type(
+      screen.getByLabelText("同步口令（至少 8 位；默认不保存）"),
+      "dummy-pass",
+    );
+    await user.click(screen.getByRole("checkbox", { name: "同步主机资料" }));
+    expect(screen.getByRole("button", { name: /手动口令生成/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /手动口令导入/ }));
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   });
 });

@@ -560,7 +560,17 @@ pub fn load_credentials(connection_ids: &[String]) -> AppResult<HashMap<String, 
             credentials.insert(connection_id.clone(), secret.clone());
             continue;
         }
-        if let Some(secret) = load_legacy_credential(connection_id)? {
+        let legacy = match load_legacy_credential(connection_id) {
+            Ok(value) => value,
+            Err(error) => {
+                // A cancelled system prompt should not discard earlier approvals.
+                if migrated {
+                    save_macos_credential_vault(&vault)?;
+                }
+                return Err(error);
+            }
+        };
+        if let Some(secret) = legacy {
             credentials.insert(connection_id.clone(), secret.clone());
             vault.credentials.insert(connection_id.clone(), secret);
             migrated = true;
@@ -581,6 +591,60 @@ pub fn load_credentials(connection_ids: &[String]) -> AppResult<HashMap<String, 
         }
     }
     Ok(credentials)
+}
+
+// Apply an import in one vault write and retain only the changed entries
+// for rollback. Old per-connection entries remain untouched on macOS.
+pub type CredentialChanges = Vec<(String, Option<String>)>;
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub fn change_credentials(changes: &CredentialChanges) -> AppResult<CredentialChanges> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _access = keychain_access();
+    let mut vault = load_macos_credential_vault()?;
+    let mut undo = Vec::with_capacity(changes.len());
+    for (id, value) in changes {
+        let previous = match value {
+            Some(secret) => vault.credentials.insert(id.clone(), secret.clone()),
+            None => vault.credentials.remove(id),
+        };
+        undo.push((id.clone(), previous));
+    }
+    save_macos_credential_vault(&vault)?;
+    Ok(undo)
+}
+
+#[cfg(all(not(target_os = "macos"), not(test)))]
+pub fn change_credentials(changes: &CredentialChanges) -> AppResult<CredentialChanges> {
+    fn write(id: &str, value: Option<&str>) -> AppResult<()> {
+        match value {
+            Some(secret) => save_credential(id, secret).map(|_| ()),
+            None => delete_credential(id),
+        }
+    }
+    let mut undo = Vec::with_capacity(changes.len());
+    for (id, _) in changes {
+        undo.push((id.clone(), load_credential(id)?));
+    }
+    for (index, (id, value)) in changes.iter().enumerate() {
+        if let Err(error) = write(id, value.as_deref()) {
+            let mut failed = 0;
+            for (key, previous) in undo[..index].iter().rev() {
+                if write(key, previous.as_deref()).is_err() {
+                    failed += 1;
+                }
+            }
+            if failed > 0 {
+                return Err(AppError::Storage(format!(
+                    "凭据写入失败，另有 {failed} 条凭据未能恢复，请检查系统凭据库"
+                )));
+            }
+            return Err(error);
+        }
+    }
+    Ok(undo)
 }
 
 fn host_key_algorithm(kind: HostKeyType) -> &'static str {
@@ -638,9 +702,17 @@ fn host_port(host: &str, port: i64) -> String {
     }
 }
 
+fn proxy_credential(proxy: &crate::models::ProxyProfile) -> AppResult<Option<String>> {
+    if proxy.has_credential && proxy.username.is_some() {
+        load_credential(&format!("proxy:{}", proxy.id))
+    } else {
+        Ok(None)
+    }
+}
+
 fn socks5_tcp(host: &str, port: i64, proxy: &crate::models::ProxyProfile) -> AppResult<TcpStream> {
     let mut stream = direct_tcp(&proxy.host, proxy.port)?;
-    let secret = load_credential(&format!("proxy:{}", proxy.id))?;
+    let secret = proxy_credential(proxy)?;
     let auth = secret.is_some() && proxy.username.is_some();
     stream.write_all(if auth { &[5, 1, 2] } else { &[5, 1, 0] })?;
     let mut response = [0_u8; 2];
@@ -725,7 +797,7 @@ fn http_proxy_tcp(
         format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Connection: Keep-Alive\r\n");
     if let (Some(username), Some(password)) = (
         proxy.username.as_deref(),
-        load_credential(&format!("proxy:{}", proxy.id))?.as_deref(),
+        proxy_credential(proxy)?.as_deref(),
     ) {
         request.push_str(&format!(
             "Proxy-Authorization: Basic {}\r\n",
@@ -818,7 +890,11 @@ pub fn authenticate(
     connected: ConnectedSsh,
     profile: &ConnectionProfile,
 ) -> AppResult<ConnectedSsh> {
-    let secret = load_credential(&profile.id)?.map(Zeroizing::new);
+    let secret = if profile.has_credential {
+        load_credential(&profile.id)?.map(Zeroizing::new)
+    } else {
+        None
+    };
     match profile.auth_type.as_str() {
         "password" => {
             let password = secret.ok_or_else(|| {
@@ -3534,7 +3610,7 @@ mod tests {
             startup_command: None,
             proxy_id: None,
             environment: Default::default(),
-            has_credential: false,
+            has_credential: true,
             created_at: "".into(),
             updated_at: "".into(),
             last_connected_at: None,

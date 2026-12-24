@@ -47,6 +47,8 @@ export function TextEditor({
     setBase,
     setModifiedAt,
     loading,
+    readFailed,
+    retryRead,
     saving: documentSaving,
     error,
     setError,
@@ -195,6 +197,10 @@ export function TextEditor({
     setExternalBusy(false);
   };
   const close = () => {
+    if (loading || readFailed) {
+      onClose();
+      return;
+    }
     if (isSaving() || saving || externalBusyRef.current) {
       setError("正在保存文件，请等待保存完成后关闭");
       return;
@@ -229,6 +235,25 @@ export function TextEditor({
         <div className="loading-state">
           <LoaderCircle className="spin" />
           读取远端文件…
+        </div>
+      ) : readFailed ? (
+        <div className="loading-state" role="alert">
+          <p>读取失败，暂时无法编辑。</p>
+          <p>{error}</p>
+          {restoredDraft && (
+            <>
+              <p>已保留本地草稿，可复制内容或重新读取。</p>
+              <textarea
+                aria-label="远程文本内容"
+                readOnly
+                rows={8}
+                value={content}
+              />
+            </>
+          )}
+          <button className="button secondary" onClick={retryRead}>
+            重新读取
+          </button>
         </div>
       ) : (
         <div className="text-editor">

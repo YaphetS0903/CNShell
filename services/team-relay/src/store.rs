@@ -79,7 +79,7 @@ impl RelayStore {
             .max_connections(8)
             .connect_with(options)
             .await?;
-        sqlx::migrate!("./migrations")
+        include!(concat!(env!("OUT_DIR"), "/migrations.rs"))
             .run(&pool)
             .await
             .map_err(|_| RelayError::Internal)?;
@@ -1276,7 +1276,7 @@ mod tests {
             .connect_with(options)
             .await
             .unwrap();
-        let full = sqlx::migrate!("./migrations");
+        let full = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
         let first = sqlx::migrate::Migrator {
             migrations: Cow::Owned(full.iter().take(1).cloned().collect()),
             ..sqlx::migrate::Migrator::DEFAULT

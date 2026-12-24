@@ -1,0 +1,42 @@
+.connection-import {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.connection-import small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.connection-import details p {
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.connection-import summary {
+  cursor: pointer;
+}
+.connection-import select {
+  width: 100%;
+  margin-top: 4px;
+}
+.connection-import [role="alert"] {
+  color: var(--danger);
+}
+.import-result {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 6px 10px;
+  margin: 0;
+}
+.connection-history {
+  display: grid;
+  gap: 6px;
+}
+.connection-history button {
+  height: auto;
+  text-align: left;
+  white-space: normal;
+}

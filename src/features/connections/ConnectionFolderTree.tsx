@@ -15,7 +15,7 @@ export function ConnectionFolderTree({folders,activeId,expanded,counts,onSelect,
   const render=(folder:FolderModel,depth:number)=>{const nested=children.get(folder.id)??[];const isExpanded=expanded.has(folder.id);return <div key={folder.id} role="treeitem" aria-expanded={nested.length?isExpanded:undefined} aria-selected={activeId===folder.id}>
     <div className="folder-item" style={{paddingLeft:`${depth*12}px`}} onDragOver={(event)=>event.preventDefault()} onDrop={(event)=>onDropConnection(event,folder.id)}>
       <button className="folder-disclosure" aria-label={nested.length?`${isExpanded?"折叠":"展开"} ${folder.name}`:`${folder.name} 没有子文件夹`} disabled={!nested.length} onClick={()=>onToggle(folder.id)}><ChevronRight className={isExpanded?"expanded":""} size={12}/></button>
-      <button className={activeId===folder.id?"active":""} onClick={()=>onSelect(folder.id)}><Folder size={13}/>{folder.name}<span>{counts.get(folder.id)??0}</span></button>
+      <button aria-label={`${folder.name} ${counts.get(folder.id)??0}`} className={activeId===folder.id?"active":""} onClick={()=>onSelect(folder.id)}><Folder size={13}/>{folder.name}<span>{counts.get(folder.id)??0}</span></button>
       <button className="folder-more" onClick={()=>onRename(folder)} onContextMenu={(event)=>{event.preventDefault();onDelete(folder);}} aria-label={`${folder.name} 重命名；右键删除`}><MoreHorizontal size={12}/></button>
     </div>
     {nested.length&&isExpanded?<div role="group">{nested.map((child)=>render(child,depth+1))}</div>:null}

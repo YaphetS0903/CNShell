@@ -37,7 +37,7 @@ describe("ConnectionBackupSettings", () => {
     );
     expect(dialog.save).not.toHaveBeenCalled();
     expect(screen.getByLabelText("导出口令")).toHaveFocus();
-    expect(screen.getByText(/完成后将集中为一次授权/)).toBeInTheDocument();
+    expect(screen.getByText(/已迁移的凭据将集中读取/)).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("导出口令"), "short");
     await user.type(screen.getByLabelText("确认口令"), "short");
@@ -71,10 +71,31 @@ describe("ConnectionBackupSettings", () => {
 
   it("requests the same passphrase inside the app when importing an encrypted backup", async () => {
     dialog.open.mockResolvedValue("C:\\Users\\test\\connections.cnshell.json");
+    vi.spyOn(api, "previewConnections")
+      .mockRejectedValueOnce(new Error("该备份需要口令"))
+      .mockResolvedValueOnce({
+        revision: "v1",
+        names: Array(3).fill("test"),
+        conflicts: [],
+        deletedCount: 0,
+        folderCount: 0,
+        proxyCount: 0,
+        credentialCount: 0,
+        missingKeys: 0,
+        incompatible: 0,
+      });
     const importConnections = vi
       .spyOn(api, "importConnections")
-      .mockRejectedValueOnce(new Error("该备份需要口令"))
-      .mockResolvedValueOnce(3);
+      .mockResolvedValueOnce({
+        added: 3,
+        replaced: 0,
+        skipped: 0,
+        copied: 0,
+        missingKeys: 0,
+        missingPasswords: 0,
+        missingReferences: 0,
+        incompatible: 0,
+      });
     const onChanged = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
 
@@ -85,19 +106,20 @@ describe("ConnectionBackupSettings", () => {
     await user.click(screen.getByRole("button", { name: "导入备份" }));
     const input = await screen.findByLabelText("备份口令");
     await user.type(input, "portable-secret");
-    await user.click(screen.getByRole("button", { name: "解密并导入" }));
+    await user.click(screen.getByRole("button", { name: "解密并预览" }));
+    expect(importConnections).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "确认导入" }));
 
     await waitFor(() =>
-      expect(importConnections).toHaveBeenNthCalledWith(
-        2,
-        "C:\\Users\\test\\connections.cnshell.json",
+      expect(importConnections).toHaveBeenCalledWith(
+        { path: "C:\\Users\\test\\connections.cnshell.json" },
+        "v1",
+        "skip",
         "portable-secret",
       ),
     );
     expect(dialog.open).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalledOnce();
-    expect(
-      await screen.findByText("已从加密备份导入 3 条连接"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("导入完成，新增 3 条")).toBeInTheDocument();
   });
 });

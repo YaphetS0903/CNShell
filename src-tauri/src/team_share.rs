@@ -684,14 +684,18 @@ pub async fn export_share(db: &Database, input: TeamShareExportInput) -> AppResu
         ));
     }
     let credential = if input.include_credential {
-        ssh::load_credential(&profile.id)?
-            .ok_or_else(|| {
-                AppError::Unavailable(format!(
-                    "该连接在{}中没有可分享的凭据",
-                    crate::platform::credential_store_name()
-                ))
-            })?
-            .into()
+        (if profile.has_credential {
+            ssh::load_credential(&profile.id)?
+        } else {
+            None
+        })
+        .ok_or_else(|| {
+            AppError::Unavailable(format!(
+                "该连接在{}中没有可分享的凭据",
+                crate::platform::credential_store_name()
+            ))
+        })?
+        .into()
     } else {
         None
     };

@@ -247,8 +247,12 @@ impl RdpManager {
             .and_then(|current| bundled_helper_path_for(&current))
             .is_some_and(|bundled| bundled == executable);
         let password = zeroize::Zeroizing::new(
-            load_credential(&profile.id)?
-                .ok_or_else(|| AppError::Authentication("系统凭据库中没有保存 RDP 密码".into()))?,
+            (if profile.has_credential {
+                load_credential(&profile.id)?
+            } else {
+                None
+            })
+            .ok_or_else(|| AppError::Authentication("系统凭据库中没有保存 RDP 密码".into()))?,
         );
         let drive_access = options
             .drive_path

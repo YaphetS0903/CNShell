@@ -214,6 +214,13 @@ pub async fn write(
     .await?;
     ensure_not_cancelled(&cancelled)?;
     let (conflict_copy, target_etag) = if let Some(existing) = existing {
+        if backup::same_sync(&existing.bytes, &payload, passphrase) {
+            emit_progress(app, profile_id, "completed", payload_size, payload_size);
+            return Ok(SyncResult {
+                path: target.to_string(),
+                ..local
+            });
+        }
         let etag = existing.etag.clone().ok_or_else(|| {
             AppError::Unavailable(
                 "WebDAV 服务器未提供 ETag，CNshell 拒绝覆盖可能已被其他设备修改的同步包".into(),
@@ -257,8 +264,7 @@ pub async fn write(
     Ok(SyncResult {
         path: target.to_string(),
         conflict_copy,
-        connection_count: local.connection_count,
-        encrypted: true,
+        ..local
     })
 }
 
@@ -309,8 +315,7 @@ pub async fn read(
     Ok(SyncResult {
         path: target.to_string(),
         conflict_copy: None,
-        connection_count: imported.connection_count,
-        encrypted: true,
+        ..imported
     })
 }
 

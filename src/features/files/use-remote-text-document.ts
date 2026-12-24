@@ -34,6 +34,8 @@ export function useRemoteTextDocument(
   }, []);
   const [base, setBase] = useState("");
   const [modifiedAt, setModifiedAt] = useState<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [readFailed, setReadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function useRemoteTextDocument(
   const [draftReadError, setDraftReadError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const preserveDraft = useCallback(() => {
-    if (loading) return true;
+    if (loading || readFailed) return true;
     if (draftReadError) return false;
     try {
       writeTextDraft(connectionId, path, { content, base, modifiedAt });
@@ -55,7 +57,16 @@ export function useRemoteTextDocument(
       );
       return false;
     }
-  }, [loading, draftReadError, connectionId, path, content, base, modifiedAt]);
+  }, [
+    loading,
+    readFailed,
+    draftReadError,
+    connectionId,
+    path,
+    content,
+    base,
+    modifiedAt,
+  ]);
   const discardDraft = () => {
     try {
       removeTextDraft(connectionId, path);
@@ -71,6 +82,7 @@ export function useRemoteTextDocument(
     const generation = ++generationRef.current;
     savingRef.current = false;
     setLoading(true);
+    setReadFailed(false);
     setSaving(false);
     setSaved(false);
     setError(null);
@@ -117,8 +129,10 @@ export function useRemoteTextDocument(
         }
       })
       .catch((reason) => {
-        if (generation === generationRef.current)
+        if (generation === generationRef.current) {
+          setReadFailed(true);
           setError(errorMessage(reason));
+        }
       })
       .finally(() => {
         if (generation === generationRef.current) setLoading(false);
@@ -126,12 +140,12 @@ export function useRemoteTextDocument(
     return () => {
       generationRef.current += 1;
     };
-  }, [path, sessionId, connectionId, setContent]);
+  }, [path, sessionId, connectionId, setContent, attempt]);
   useEffect(() => {
     if (!loading) preserveDraft();
   }, [loading, preserveDraft]);
   const persist = async (expected = modifiedAt, value = content) => {
-    if (savingRef.current) return false;
+    if (loading || readFailed || savingRef.current) return false;
     savingRef.current = true;
     const revision = revisionRef.current;
     const generation = generationRef.current;
@@ -187,6 +201,8 @@ export function useRemoteTextDocument(
     setBase,
     setModifiedAt,
     loading,
+    readFailed,
+    retryRead: () => setAttempt((previous) => previous + 1),
     saving,
     error,
     setError,

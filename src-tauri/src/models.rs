@@ -131,7 +131,7 @@ pub struct CommandHistorySummary {
     pub last_used_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub id: String,
@@ -487,6 +487,44 @@ pub struct SyncResult {
     pub conflict_copy: Option<String>,
     pub connection_count: usize,
     pub encrypted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<ImportSummary>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub added: usize,
+    pub replaced: usize,
+    pub copied: usize,
+    pub skipped: usize,
+    pub missing_keys: usize,
+    pub missing_passwords: usize,
+    pub missing_references: usize,
+    pub incompatible: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    pub revision: String,
+    pub names: Vec<String>,
+    pub conflicts: Vec<String>,
+    pub deleted_count: usize,
+    pub folder_count: usize,
+    pub proxy_count: usize,
+    pub credential_count: usize,
+    pub missing_keys: usize,
+    pub incompatible: usize,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionSnapshot {
+    pub id: String,
+    pub created_at: String,
+    pub reason: String,
+    pub connection_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

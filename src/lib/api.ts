@@ -1,3 +1,11 @@
+import type {
+  ConnectionSnapshot,
+  ImportPreview,
+  ImportSummary,
+} from "../generated/ipc";
+export type ImportPolicy = "skip" | "copy" | "replace";
+export type ImportSource =
+  { path: string; snapshotId?: never } | { snapshotId: string; path?: never };
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
@@ -1553,8 +1561,27 @@ export const api = {
   async exportConnection(id: string, path: string): Promise<void> {
     return invoke("connection_export_one", { id, path });
   },
-  async importConnections(path: string, passphrase?: string): Promise<number> {
-    return invoke("connection_import", { path, passphrase });
+  async connectionSnapshots(): Promise<ConnectionSnapshot[]> {
+    return invoke("connection_snapshots");
+  },
+  async previewConnections(
+    source: ImportSource,
+    passphrase?: string,
+  ): Promise<ImportPreview> {
+    return invoke("connection_import_preview", { ...source, passphrase });
+  },
+  async importConnections(
+    source: ImportSource,
+    revision: string,
+    policy: ImportPolicy,
+    passphrase?: string,
+  ): Promise<ImportSummary> {
+    return invoke("connection_import", {
+      ...source,
+      revision,
+      policy,
+      passphrase,
+    });
   },
   async saveWorkspace(value: unknown): Promise<void> {
     if (isTauri()) await invoke("workspace_save", { value });

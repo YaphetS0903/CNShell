@@ -220,6 +220,8 @@ it("recovers the local draft even if reconnecting cannot read the remote file", 
   await openEditor();
   expect(screen.getByLabelText("远程文本内容")).toHaveValue("offline work");
   expect(screen.getByText("connection closed")).toBeInTheDocument();
+  expect(screen.getByLabelText("远程文本内容")).toHaveAttribute("readonly");
+  expect(screen.queryByRole("button", { name: "保存到服务器" })).toBeNull();
   expect(readTextDraft(target.connectionId, target.path)?.content).toBe(
     "offline work",
   );

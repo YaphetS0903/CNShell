@@ -833,7 +833,10 @@ export default function SettingsModal() {
         "创建或导入本地、iCloud、WebDAV、Git 加密包",
         CloudCog,
         "同步包在本机加密后写入所选目录。包含凭据时需要额外确认，口令不会自动上传。",
-        <LazyEncryptedSyncSettings onError={setError} />,
+        <LazyEncryptedSyncSettings
+          onError={setError}
+          onChanged={refreshConnections}
+        />,
         "danger",
       )}
       {module(
