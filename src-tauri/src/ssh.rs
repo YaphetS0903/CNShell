@@ -2848,8 +2848,16 @@ mod tests {
             load_credential(&id).unwrap().as_deref(),
             Some("CNshell-Windows-秘密")
         );
+        let requested = [id.clone(), format!("{id}-missing")];
+        let batch = load_credentials(&requested).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch.get(&id).map(String::as_str),
+            Some("CNshell-Windows-秘密")
+        );
         delete_credential(&id).unwrap();
         assert!(load_credential(&id).unwrap().is_none());
+        assert!(load_credentials(&requested).unwrap().is_empty());
     }
     #[cfg(target_os = "macos")]
     #[test]
