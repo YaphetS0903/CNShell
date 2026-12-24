@@ -63,7 +63,11 @@ describe("SettingsModal", () => {
       screen.getByRole("button", { name: /^代理与跳板机/ }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(await screen.findByText(/Argon2id/)).toBeVisible();
+  });
 
+  it("shows the stable release and loads update and feedback actions on demand", async () => {
+    const user = userEvent.setup();
+    render(<SettingsModal />);
     await user.click(screen.getByRole("tab", { name: "关于与支持" }));
     expect(screen.getByRole("heading", { name: "CNshell" })).toBeVisible();
     expect(screen.getByText(`v${appVersion}`)).toBeVisible();
