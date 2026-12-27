@@ -1,23 +1,23 @@
 {
-  "version": "0.2.1",
-  "notes": "### 连接迁移与稳定性修复\n\n- 连接导入增加预览与冲突处理，默认跳过同 ID 项。保留最近 10 份本机配置快照，不含凭据。\n- 新版备份支持分组、跳板机、代理、RDP 设置及加密凭据，可读取 0.2.0 备份。新格式需使用 0.2.1 或更高版本导入。\n- 加密同步跳过相同记录，阻止空包覆盖，导入后刷新连接库。缺少私钥时可以在目标设备补选。\n- 远程文件读取失败时禁止写入，支持重试。MCP 切换客户端时隔离授权表单与延迟响应。\n- 修复 exFAT 上 AppleDouble 文件导致的原生构建失败，改进 macOS 旧凭据迁移和批量写入。\n- 更新开发和测试依赖，保留应用运行时依赖版本。",
-  "pub_date": "2026-12-24T09:37:31.306Z",
+  "version": "0.3.0",
+  "notes": "### 连接库、终端和文件管理\n\n- 连接按分组展开，当前主机高亮显示。搜索可找到已折叠分组中的主机，双击只打开一个会话。\n- 调整深浅主题、监控曲线和终端间距。新配置默认使用 15 px 字号、1.35 倍行高和方块光标，已有偏好继续生效。文件工具栏随窗口宽度调整。\n- 切换远程桌面时保留 SSH 终端。修复旧目录的刷新结果覆盖当前列表、取消同名文件传输仍加入队列、外部编辑回传覆盖未保存草稿等问题。\n- 更新前检查工作区保存结果、传输状态和未保存的修改。历史传输缺少连接标识时，重试前需要重新选择连接。\n\n### 工作区、系统管理与长期运行优化\n\n- 新增命名工作区、最近 5 个版本、目录与固定标签恢复，支持重开已关闭的标签。SSH 自动重连显示倒计时并支持取消。\n- 传输队列支持批量暂停和继续。单文件 SFTP 重试时校验临时文件的完整前缀，内容匹配后续传。校验也会产生网络流量。SCP 仍从头传输。\n- 工作区菜单新增多主机监控中心，展示 CPU 趋势、每核负载、内存、交换、磁盘和网络速率。支持在 Linux 主机查看 systemd 服务、日志、启停及自启状态。\n- 文件面板支持分连接收藏、最近目录、跟随终端目录。内置编辑器可选保存前在远端备份，备份文件由用户管理。\n- 设置增加本机日志用量和清理预览。限制监控并发与历史长度，暂停隐藏窗口的采集，分批显示传输记录，关闭标签后回收会话状态。",
+  "pub_date": "2026-12-27T10:17:22.469Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_universal.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVIvcTg4TnpKVDlmeEhJUnhQTTFWZVFieFFSV0N1dUdtTThlNlBHY1gxUCtnZ3JFV0xPWFpMN2txWXE3WmI1SndoZlkxL0ZOYzQ3OFQrREMwK240TGdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTA0MjQwCWZpbGU6Q05zaGVsbC5hcHAudGFyLmd6CkxFYzlEd3pyU0xET2xNQWFCbVBYa2N4VXQzeEJ4L2xieGpwSmdTSUxmbHkrcDdMNUdocHdDR2F6U0hySFVUaVhJQ0hXcnhWVW9maGJybEJqZFlVb0NBPT0K"
+      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVhLMkJBODh5cFhMMW1PSHFlSHdIdXllN1ZERUxWYW9oZXFiN01rYnJEOEFxWmF4c00rL3d5cmdGZ3FjbzU0REp4N3lMZkw0bTJKcUFocHBlS0NKR2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzY1MzM0CWZpbGU6Q05zaGVsbC5hcHAudGFyLmd6CnRXRVJPUDJjK1VJMWtIWlZpN1JUMU5YOHJMVUpTVk1NbHZ3RUw0Y0JlelBJbTZZSzI3OXlyaTNvdU52UlZtdk1hd1NyYUJGc0xEUHFJdll6ZXA1SkFRPT0K"
     },
     "darwin-x86_64": {
-      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_universal.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVIvcTg4TnpKVDlmeEhJUnhQTTFWZVFieFFSV0N1dUdtTThlNlBHY1gxUCtnZ3JFV0xPWFpMN2txWXE3WmI1SndoZlkxL0ZOYzQ3OFQrREMwK240TGdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTA0MjQwCWZpbGU6Q05zaGVsbC5hcHAudGFyLmd6CkxFYzlEd3pyU0xET2xNQWFCbVBYa2N4VXQzeEJ4L2xieGpwSmdTSUxmbHkrcDdMNUdocHdDR2F6U0hySFVUaVhJQ0hXcnhWVW9maGJybEJqZFlVb0NBPT0K"
+      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVhLMkJBODh5cFhMMW1PSHFlSHdIdXllN1ZERUxWYW9oZXFiN01rYnJEOEFxWmF4c00rL3d5cmdGZ3FjbzU0REp4N3lMZkw0bTJKcUFocHBlS0NKR2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzY1MzM0CWZpbGU6Q05zaGVsbC5hcHAudGFyLmd6CnRXRVJPUDJjK1VJMWtIWlZpN1JUMU5YOHJMVUpTVk1NbHZ3RUw0Y0JlelBJbTZZSzI3OXlyaTNvdU52UlZtdk1hd1NyYUJGc0xEUHFJdll6ZXA1SkFRPT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZWZzWjFXM01TckZac0MyZ0lyRmJtam4zK0gwbVF5bzArcHJRS2t2bDBtVDJ2Si9Ya0R4R0tPTmVqNGR1Y3ViQTFUOTFkRllEUitldkhUeXQwTUpFc0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTA0NDI1CWZpbGU6Q05zaGVsbF8wLjIuMV94NjQtc2V0dXAuZXhlCnhsd0MwUlNZK0RhSW90K0c0TExKM3FyQndFaWExYUgramdmc2NDUW9YZHM1UzEyMGF3SDg2NjYrenNnU2t0a25vdVBlcC8xbmExYk5XazZRQzAwOUJRPT0K"
+      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVNsQVJwbEhiRFhaNW5hZlUraTMyYXRqakxHZXpwc05hTzBqdmEwWUwxWXdIcTlnQks0S2l0SXEyQzFXU3RIbEJaU1VpVlZsRmUwUFZ3d2ZLTG43VlEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzY2Mzk1CWZpbGU6Q05zaGVsbF8wLjMuMF94NjQtc2V0dXAuZXhlCi8xN2l5dC9GY29YQjBla0Z4NUdKSE14QkwwMnRIeHI0WVpWZm5QYXd5cVlQMUFCdlNZRDJnUlhmTkgwdTN4bFVhQU9LeGlnQTFZMnozMERhcUpFREJRPT0K"
     },
     "windows-aarch64": {
-      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.2.1/CNshell_0.2.1_arm64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVpya1Fpd0RER1hBdTh0aDZQYU1Iczk1SEUwS0x1WWo3ZklYRjdGREd1K1lEMElubXRkRzQ1WGg0cjU4dnJaSGgwQTlaMllNYUx6UG1jd1d2WldrNWd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTA0OTA1CWZpbGU6Q05zaGVsbF8wLjIuMV9hcm02NC1zZXR1cC5leGUKR21zeEU3Uk1rc3hDUmFwRDBVNDhyVXJyMzZQcDhsYlk2M0dZeCtqSXBLUllNUUNxMTV6RTA5RjRLNmUvMlg5aVl0MVFRSStyNXFYNEJ4cG8veGxGRGc9PQo="
+      "url": "https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_arm64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWJtR2xKcmFlZVoxY2JDbUtNWFdsVHZRRU9QbVc4TUtZWlE1bXdnSVdhSU5rVWFLOXczVnBlWkIyRG56NG00VHBnWU52WUMxcTZQeFdUOHVrU09iQUw1a1BjR3pWQ0FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzY1OTE3CWZpbGU6Q05zaGVsbF8wLjMuMF9hcm02NC1zZXR1cC5leGUKYW9HRGNPMGNhWmNFNG5wY0txakFaR2g3SGhnRFJjUk5WR1RuWGtTdGhoM04xM1lZTERNT3NyQXZ3RXlYOWJ2YUIySCtaMGxGMytFdEpQQnIweFNSQlE9PQo="
     }
   }
 }
