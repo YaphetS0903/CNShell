@@ -202,7 +202,10 @@ export const TerminalView = forwardRef<
     });
     const cwdHandler = terminal.parser.registerOscHandler(7, (value) => {
       const cwd = parseOsc7Cwd(value);
-      if (cwd) workspaceRuntime.cwdBySession.set(session.id, cwd);
+      if (cwd&&workspaceRuntime.cwdBySession.get(session.id)!==cwd){
+        workspaceRuntime.cwdBySession.set(session.id, cwd);
+        window.dispatchEvent(new CustomEvent("cnshell-cwd",{detail:{sessionId:session.id,path:cwd}}));
+      }
       return Boolean(cwd);
     });
     let triggerConfig = loadTriggerConfig();
@@ -332,6 +335,15 @@ export const TerminalView = forwardRef<
         if (items.length) decorations.set(row, items);
       }
     };
+    const measureTimestampRow = () => {
+      // Keep the gutter in step with xterm after zoom or preference changes.
+      const screen = container.querySelector<HTMLElement>(".xterm-screen");
+      if (screen?.clientHeight && terminal.rows)
+        container.parentElement?.style.setProperty(
+          "--terminal-row-height",
+          `${screen.clientHeight / terminal.rows}px`,
+        );
+    };
     const updateTimestampRows = () => {
       const buffer = terminal.buffer.active;
       const timestamps = new Map(
@@ -354,7 +366,9 @@ export const TerminalView = forwardRef<
       if (disposed) return;
       ready = true;
       fit.fit();
-      terminal.focus();
+      measureTimestampRow();
+      if (activeRef.current && !document.querySelector('[aria-modal="true"]'))
+        terminal.focus();
       updateTimestampRows();
       if (!api.isDesktop())
         terminal.writeln(
@@ -411,6 +425,7 @@ export const TerminalView = forwardRef<
       );
     });
     const scrollDisposable = terminal.onScroll(updateTimestampRows);
+    const rowResize = terminal.onResize(measureTimestampRow);
     const resize = new ResizeObserver(() => {
       if (disposed || !ready || !container.isConnected) return;
       fit.fit();
@@ -477,12 +492,14 @@ export const TerminalView = forwardRef<
     const unlistenPromise = api.onTerminalOutput((output) => {
       if (output.sessionId === session.id) {
         if (!activeRef.current) {
-          workspaceRuntime.terminalActivity.add(session.id);
-          window.dispatchEvent(
-            new CustomEvent("cnshell-terminal-activity", {
-              detail: { sessionId: session.id },
-            }),
-          );
+          if (!workspaceRuntime.terminalActivity.has(session.id)) {
+            workspaceRuntime.terminalActivity.add(session.id);
+            window.dispatchEvent(
+              new CustomEvent("cnshell-terminal-activity", {
+                detail: { sessionId: session.id },
+              }),
+            );
+          }
           if (triggerConfig.backgroundNotifications)
             notify(
               `background-${session.id}`,
@@ -511,6 +528,7 @@ export const TerminalView = forwardRef<
       void unlistenPromise.then((unlisten) => unlisten());
       resize.disconnect();
       scrollDisposable.dispose();
+      rowResize.dispose();
       dataDisposable.dispose();
       bellDisposable.dispose();
       selectionDisposable.dispose();
@@ -546,7 +564,8 @@ export const TerminalView = forwardRef<
     });
   }, [preferences, session.id, terminalTheme]);
   useEffect(() => {
-    if (focused) terminalRef.current?.focus();
+    if (focused && !document.querySelector('[aria-modal="true"]'))
+      terminalRef.current?.focus();
   }, [focused]);
   useEffect(() => {
     if (!contextMenu) return;

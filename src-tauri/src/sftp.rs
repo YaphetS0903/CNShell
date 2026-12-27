@@ -1342,6 +1342,7 @@ pub async fn save_text(
     path: String,
     content: String,
     expected_modified_at: Option<u64>,
+    backup: bool,
 ) -> AppResult<()> {
     validate_remote_path(&path)?;
     validate_text_size(content.len())?;
@@ -1353,25 +1354,61 @@ pub async fn save_text(
                 "远端文件已被其他程序修改，请重新加载后合并".into(),
             ));
         }
-        let mut temp = target.clone();
-        let suffix = format!(".cnshell-{}", Uuid::new_v4());
-        let mut name = target.file_name().unwrap_or_default().to_os_string();
-        name.push(suffix);
-        temp.set_file_name(name);
-        let mode = stat.perm.unwrap_or(0o644) as i32;
-        {
-            let mut file = sftp.open_mode(
-                &temp,
-                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
+        let sibling = |suffix: &str| {
+            let mut name = target.as_os_str().to_os_string();
+            name.push(format!(".cnshell-{}{suffix}", Uuid::new_v4()));
+            PathBuf::from(name)
+        };
+        let create = |path: &Path, mode: i32| {
+            sftp.open_mode(
+                path,
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE,
                 mode,
                 OpenType::File,
-            )?;
+            )
+        };
+        let unchanged = || -> AppResult<()> {
+            let now = sftp.stat(&target)?;
+            if now.mtime != stat.mtime || now.size != stat.size {
+                return Err(AppError::Remote(
+                    "远端文件已被其他程序修改，请重新加载后合并".into(),
+                ));
+            }
+            Ok(())
+        };
+        if backup {
+            let size = stat
+                .size
+                .ok_or_else(|| AppError::Remote("不能确定原文件大小，已停止保存".into()))?;
+            validate_text_size(usize::try_from(size).unwrap_or(usize::MAX))?;
+            let mut source = sftp.open(&target)?.take(size + 1);
+            let path = sibling(".bak");
+            let mut file = create(&path, 0o600)?;
+            let saved = (|| -> AppResult<()> {
+                if std::io::copy(&mut source, &mut file)? != size {
+                    return Err(AppError::Remote("备份期间原文件改变，已停止保存".into()));
+                }
+                file.fsync()?;
+                unchanged()
+            })();
+            drop(file);
+            if let Err(e) = saved {
+                let _ = sftp.unlink(&path);
+                return Err(e);
+            }
+        }
+        let temp = sibling("");
+        let mut file = create(&temp, (stat.perm.unwrap_or(0o644) & 0o777) as i32)?;
+        let result = (|| -> AppResult<()> {
             file.write_all(content.as_bytes())?;
             file.fsync()?;
-        }
-        if let Err(error) = atomic_replace(&sftp, &temp, &target) {
+            drop(file);
+            unchanged()?;
+            atomic_replace(&sftp, &temp, &target)
+        })();
+        if let Err(e) = result {
             let _ = sftp.unlink(&temp);
-            return Err(error);
+            return Err(e);
         }
         Ok(())
     })
@@ -1970,7 +2007,7 @@ impl TransferManager {
 
     pub fn token(&self, id: &str, target: &str) -> AppResult<Arc<AtomicU8>> {
         let mut targets = self.targets.lock();
-        if targets.values().any(|running| running == target) {
+        if targets.contains_key(id) || targets.values().any(|running| running == target) {
             return Err(AppError::Validation("同一目标已有传输任务正在运行".into()));
         }
         targets.insert(id.into(), target.into());
@@ -2132,15 +2169,22 @@ fn resolve_local_destination(task: &mut TransferTask) -> AppResult<bool> {
 }
 
 fn resolve_remote_destination(sftp: &Sftp, task: &mut TransferTask) -> AppResult<bool> {
-    if sftp.stat(&remote_path(&task.destination)?).is_err() {
-        return Ok(true);
+    match sftp.lstat(&remote_path(&task.destination)?) {
+        Err(e) if e.code() == ErrorCode::SFTP(2) => return Ok(true),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
     }
     match task.conflict_policy.as_str() {
         "skip" => return Ok(false),
         "rename" => {
             let original = task.destination.clone();
             let mut index = 1;
-            while sftp.stat(&remote_path(&task.destination)?).is_ok() {
+            loop {
+                match sftp.lstat(&remote_path(&task.destination)?) {
+                    Err(e) if e.code() == ErrorCode::SFTP(2) => break,
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => {}
+                }
                 task.destination = renamed_remote_path(&original, index);
                 index += 1;
             }
@@ -2153,6 +2197,55 @@ fn resolve_remote_destination(sftp: &Sftp, task: &mut TransferTask) -> AppResult
         }
     }
     Ok(true)
+}
+
+// Compare the entire prefix before appending. A retry may follow an app restart.
+// The source and part readers are both left at the first unverified byte.
+fn verify_prefix(
+    source: &mut impl Read,
+    part: &mut impl Read,
+    len: u64,
+    mut pulse: impl FnMut() -> AppResult<()>,
+) -> AppResult<bool> {
+    let mut remaining = len;
+    let mut a = vec![0; 128 * 1024];
+    let mut b = vec![0; a.len()];
+    while remaining > 0 {
+        pulse()?;
+        let count = remaining.min(a.len() as u64) as usize;
+        source.read_exact(&mut a[..count])?;
+        part.read_exact(&mut b[..count])?;
+        if a[..count] != b[..count] {
+            return Ok(false);
+        }
+        remaining -= count as u64;
+    }
+    Ok(true)
+}
+
+fn append_remaining(
+    source: &mut impl Read,
+    dest: &mut impl Write,
+    task: &mut TransferTask,
+    token: &AtomicU8,
+    events: &impl TransferEventSink,
+    progress: &mut TransferProgress,
+) -> AppResult<()> {
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        progress.pulse(events, task, token)?;
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        dest.write_all(&buffer[..count])?;
+        task.transferred_bytes += count as i64;
+        progress.emit(events, task);
+    }
+    if task.transferred_bytes != task.total_bytes {
+        return Err(AppError::Remote("传输大小发生变化，未替换目标文件".into()));
+    }
+    Ok(())
 }
 
 fn download_sftp_file(
@@ -2172,20 +2265,53 @@ fn download_sftp_file(
     let mut remote = sftp.open(&source)?;
     let part = PathBuf::from(format!("{}.cnshell-part-{}", task.destination, task.id));
     let destination = PathBuf::from(&task.destination);
-    download_to_path(
-        &mut remote,
-        &part,
-        &destination,
-        task.total_bytes,
-        &mut vec![0; 256 * 1024],
-        |path| std::fs::File::create(path),
-        |file| file.sync_all(),
-        |transferred| {
-            task.transferred_bytes = transferred;
-            progress.pulse(events, task, token)
-        },
-    )?;
-    Ok(())
+    let mut local = match std::fs::symlink_metadata(&part) {
+        Ok(meta) if meta.is_file() => std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&part)?,
+        Ok(_) => return Err(AppError::Storage("下载临时路径不是普通文件".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&part)?,
+        Err(e) => return Err(e.into()),
+    };
+    let result = (|| {
+        let size = local.metadata()?.len();
+        if size > 0 {
+            if size > task.total_bytes as u64
+                || !verify_prefix(&mut remote, &mut local, size, || {
+                    progress.pulse(events, task, token)
+                })?
+            {
+                local.set_len(0)?;
+                std::io::Seek::rewind(&mut local)?;
+                remote = sftp.open(&source)?;
+            } else {
+                task.transferred_bytes = size as i64;
+            }
+        }
+        append_remaining(&mut remote, &mut local, task, token, events, progress)?;
+        local.sync_all()?;
+        if local.metadata()?.len() != task.total_bytes as u64 {
+            return Err(AppError::Storage("下载大小校验失败".into()));
+        }
+        drop(local);
+        progress.pulse(events, task, token)?;
+        if task.conflict_policy != "overwrite" && destination.try_exists()? {
+            return Err(AppError::Storage(
+                "下载期间目标文件已出现，请重新选择冲突策略".into(),
+            ));
+        }
+        std::fs::rename(&part, destination)?;
+        Ok(())
+    })();
+    if result.is_err() && token.load(Ordering::Acquire) == 2 {
+        let _ = std::fs::remove_file(part);
+    }
+    result
 }
 
 fn upload_sftp_file(
@@ -2206,24 +2332,47 @@ fn upload_sftp_file(
     let mut temporary = destination.clone().into_os_string();
     temporary.push(format!(".cnshell-part-{}", task.id));
     let temporary = PathBuf::from(temporary);
-    let result = (|| {
-        let mut remote = sftp.open_mode(
+    let existing = match sftp.lstat(&temporary) {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => return Err(AppError::Remote("上传临时路径不是普通文件".into())),
+        Err(e) if e.code() == ErrorCode::SFTP(2) => false,
+        Err(e) => return Err(e.into()),
+    };
+    let create = || {
+        sftp.open_mode(
             &temporary,
-            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE,
             0o600,
             OpenType::File,
-        )?;
-        let mut buffer = vec![0; 256 * 1024];
-        loop {
-            progress.pulse(events, task, token)?;
-            let read = local.read(&mut buffer)?;
-            if read == 0 {
-                break;
+        )
+    };
+    let result = (|| {
+        let mut remote = if existing {
+            let mut reader = sftp.open(&temporary)?;
+            let size = reader
+                .stat()?
+                .size
+                .ok_or_else(|| AppError::Remote("无法核对临时文件大小".into()))?;
+            let matched = size <= task.total_bytes as u64
+                && verify_prefix(&mut local, &mut reader, size, || {
+                    progress.pulse(events, task, token)
+                })?;
+            drop(reader);
+            if matched {
+                let mut writer =
+                    sftp.open_mode(&temporary, OpenFlags::WRITE, 0o600, OpenType::File)?;
+                std::io::Seek::seek(&mut writer, std::io::SeekFrom::Start(size))?;
+                task.transferred_bytes = size as i64;
+                writer
+            } else {
+                std::io::Seek::rewind(&mut local)?;
+                sftp.unlink(&temporary)?;
+                create()?
             }
-            remote.write_all(&buffer[..read])?;
-            task.transferred_bytes += read as i64;
-            progress.emit(events, task);
-        }
+        } else {
+            create()?
+        };
+        append_remaining(&mut local, &mut remote, task, token, events, progress)?;
         remote.fsync()?;
         drop(remote);
         let actual = sftp.stat(&temporary)?.size.unwrap_or(0) as i64;
@@ -2233,9 +2382,15 @@ fn upload_sftp_file(
                 task.total_bytes, task.transferred_bytes, actual
             )));
         }
-        atomic_replace(sftp, &temporary, &destination)
+        progress.pulse(events, task, token)?;
+        if task.conflict_policy != "overwrite" {
+            sftp.rename(&temporary, &destination, Some(RenameFlags::empty()))?;
+            Ok(())
+        } else {
+            atomic_replace(sftp, &temporary, &destination)
+        }
     })();
-    if result.is_err() {
+    if result.is_err() && token.load(Ordering::Acquire) == 2 {
         let _ = sftp.unlink(&temporary);
     }
     result
@@ -2290,7 +2445,11 @@ fn transfer_with_scp(
         reservation.reserve(task)?;
         let (mut channel, stat) = transport.connected().session.scp_recv(&remote)?;
         task.total_bytes = stat.size() as i64;
-        let temporary = PathBuf::from(format!("{}.cnshell-part-{}", task.destination, task.id));
+        let temporary = PathBuf::from(format!(
+            "{}.cnshell-scp-{}",
+            task.destination,
+            Uuid::new_v4()
+        ));
         let destination = PathBuf::from(&task.destination);
         download_to_path(
             &mut channel,
@@ -2364,6 +2523,16 @@ pub async fn enqueue(
     transfers: TransferManager,
     input: TransferInput,
 ) -> AppResult<TransferTask> {
+    enqueue_with_id(app, db, manager, transfers, input, Uuid::new_v4()).await
+}
+pub async fn enqueue_with_id(
+    app: AppHandle,
+    db: Database,
+    manager: SessionManager,
+    transfers: TransferManager,
+    input: TransferInput,
+    transfer_id: Uuid,
+) -> AppResult<TransferTask> {
     if !["upload", "download"].contains(&input.direction.as_str()) {
         return Err(AppError::Validation("传输方向无效".into()));
     }
@@ -2379,8 +2548,9 @@ pub async fn enqueue(
     }
     let profile = manager.profile(&input.session_id)?;
     let mut task = TransferTask {
-        id: Uuid::new_v4().to_string(),
+        id: transfer_id.to_string(),
         session_id: input.session_id,
+        connection_id: Some(profile.id.clone()),
         direction: input.direction,
         source: input.source,
         destination: input.destination,
@@ -2519,6 +2689,7 @@ mod tests {
         TransferTask {
             id: id.into(),
             session_id: "live-transfer-session".into(),
+            connection_id: None,
             direction: direction.into(),
             source: source.into(),
             destination: destination.into(),
@@ -2926,10 +3097,140 @@ mod tests {
         }
         let expected_hash = Sha256::digest(vec![0x5a; chunk.len() * chunks]);
 
-        // Fill all four production queue slots with real, initially paused SFTP
-        // downloads. The fifth task must remain queued and be cancellable.
         let manager = TransferManager::default();
         let events = Arc::new(RecordingTransferEvents::default());
+        let edits = SessionManager::default();
+        edits.insert_external("test-edit".into(), profile.clone());
+        let text_path = format!("{remote_directory}/notes.txt");
+        setup
+            .create(Path::new(&text_path))
+            .unwrap()
+            .write_all(b"original text")
+            .unwrap();
+        let original_mtime = setup.stat(Path::new(&text_path)).unwrap().mtime.unwrap();
+        assert!(
+            save_text(
+                db.clone(),
+                edits.clone(),
+                "test-edit".into(),
+                text_path.clone(),
+                "stale".into(),
+                Some(original_mtime - 1),
+                true
+            )
+            .await
+            .is_err()
+        );
+        save_text(
+            db.clone(),
+            edits,
+            "test-edit".into(),
+            text_path.clone(),
+            "new".into(),
+            Some(original_mtime),
+            true,
+        )
+        .await
+        .unwrap();
+        let mut copy = String::new();
+        setup
+            .open(Path::new(&text_path))
+            .unwrap()
+            .read_to_string(&mut copy)
+            .unwrap();
+        assert_eq!(copy, "new");
+        let backups: Vec<_> = setup
+            .readdir(Path::new(&remote_directory))
+            .unwrap()
+            .into_iter()
+            .filter(|(p, _)| p.extension().is_some_and(|e| e == "bak"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let mut original = String::new();
+        setup
+            .open(&backups[0].0)
+            .unwrap()
+            .read_to_string(&mut original)
+            .unwrap();
+        assert_eq!(original, "original text");
+        setup.unlink(&backups[0].0).unwrap();
+        setup.unlink(Path::new(&text_path)).unwrap();
+
+        // Exercise both seek directions and a stale, partially matching prefix.
+        for (direction, stale) in [
+            ("download", false),
+            ("upload", false),
+            ("download", true),
+            ("upload", true),
+        ] {
+            let name = format!("resume-{direction}-{stale}");
+            let local_path = local.path().join(&name);
+            let remote_path = format!("{remote_directory}/{name}");
+            let source_path = local.path().join("resume-source");
+            let mut prefix = chunk.clone();
+            if stale {
+                prefix[1024] = 0
+            }
+            let task = if direction == "download" {
+                std::fs::write(
+                    format!("{}.cnshell-part-{name}", local_path.display()),
+                    &prefix,
+                )
+                .unwrap();
+                acceptance_task(
+                    &name,
+                    direction,
+                    remote_source.clone(),
+                    local_path.to_string_lossy(),
+                    "overwrite",
+                )
+            } else {
+                std::fs::write(&source_path, vec![0x5a; chunk.len() * chunks]).unwrap();
+                setup
+                    .create(Path::new(&format!("{remote_path}.cnshell-part-{name}")))
+                    .unwrap()
+                    .write_all(&prefix)
+                    .unwrap();
+                acceptance_task(
+                    &name,
+                    direction,
+                    source_path.to_string_lossy(),
+                    &remote_path,
+                    "overwrite",
+                )
+            };
+            let key = transfer_target_key(direction, &profile.id, &task.destination);
+            let token = manager.token(&task.id, &key).unwrap();
+            let done = spawn_live_transfer(
+                db.clone(),
+                profile.clone(),
+                manager.clone(),
+                task,
+                token,
+                events.clone(),
+            )
+            .await
+            .await
+            .unwrap();
+            assert_eq!(done.status, "completed", "{:?}", done.error);
+            let bytes = if direction == "download" {
+                std::fs::read(local_path).unwrap()
+            } else {
+                let mut bytes = Vec::new();
+                setup
+                    .open(Path::new(&remote_path))
+                    .unwrap()
+                    .read_to_end(&mut bytes)
+                    .unwrap();
+                setup.unlink(Path::new(&remote_path)).unwrap();
+                bytes
+            };
+            assert_eq!(Sha256::digest(bytes), expected_hash);
+            manager.finish(&name);
+        }
+        events.0.lock().clear();
+        // Fill all four production queue slots with real, initially paused SFTP
+        // downloads. The fifth task must remain queued and be cancellable.
         let mut running = Vec::new();
         let mut tokens = Vec::new();
         for index in 0..MAX_CONCURRENT_TRANSFERS {
@@ -3208,5 +3509,44 @@ mod tests {
             setup.unlink(Path::new(&path)).unwrap();
         }
         setup.rmdir(Path::new(&remote_directory)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    #[test]
+    fn prefix_verified_across_chunks() {
+        let bytes = vec![42u8; 300000];
+        let mut source = &bytes[..];
+        let mut part = &bytes[..280000];
+        let mut calls = 0;
+        assert!(
+            verify_prefix(&mut source, &mut part, 280000, || {
+                calls += 1;
+                Ok(())
+            })
+            .unwrap()
+        );
+        assert_eq!(calls, 3);
+        assert_eq!(source.len(), 20000);
+        assert!(part.is_empty());
+        let mut changed = bytes.clone();
+        changed[150000] = 13;
+        assert!(!verify_prefix(&mut &bytes[..], &mut &changed[..], 280000, || Ok(())).unwrap());
+        assert!(
+            verify_prefix(&mut &bytes[..], &mut &bytes[..], 1, || Err(
+                AppError::Remote("取消".into())
+            ))
+            .is_err()
+        );
+    }
+    #[test]
+    fn one_retry_per_task() {
+        let manager = TransferManager::default();
+        let _token = manager.token("one", "old").unwrap();
+        assert!(manager.token("one", "other").is_err());
+        manager.finish("one");
+        assert!(manager.token("one", "other").is_ok());
     }
 }

@@ -13,7 +13,7 @@
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 174px minmax(0, 1fr);
+  grid-template-columns: 180px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -31,7 +31,7 @@
 .settings-navigation-heading {
   padding: 0 9px 9px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -47,7 +47,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
   transition:
     background 0.15s,
@@ -61,14 +61,14 @@
 }
 
 .settings-nav-button.active {
-  border-color: color-mix(in srgb, var(--blue) 50%, var(--border));
-  background: color-mix(in srgb, var(--blue) 13%, var(--surface-2));
+  border-color: transparent;
+  background: var(--selected);
   color: var(--text);
-  box-shadow: inset 2px 0 var(--blue);
+  box-shadow: inset 3px 0 var(--accent);
 }
 
 .settings-nav-button.active svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 
 .settings-navigation-hint {
@@ -79,7 +79,7 @@
   padding-top: 12px;
   border-top: 1px solid var(--border-soft);
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.45;
 }
 
@@ -120,7 +120,7 @@
 }
 
 .settings-search-box:focus-within {
-  border-color: var(--blue);
+  border-color: var(--focus-ring);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
 }
 
@@ -131,7 +131,7 @@
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .settings-search-box input::placeholder {
@@ -180,13 +180,13 @@
 }
 
 .settings-search-results strong {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .settings-search-results small {
   overflow: hidden;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -194,7 +194,7 @@
 .settings-search-results em {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   font-style: normal;
 }
 
@@ -244,7 +244,7 @@
 .settings-category-header p {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -266,7 +266,7 @@
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
   border-radius: 999px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .settings-reset-button {
@@ -279,7 +279,7 @@
   border-radius: 6px;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .settings-reset-button:hover {
@@ -330,7 +330,7 @@
   gap: 5px;
   margin: 9px 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .settings-card label.check-row {
@@ -424,7 +424,7 @@
 
 .settings-module-title {
   color: var(--text);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 650;
 }
 
@@ -432,7 +432,7 @@
   padding: 2px 6px;
   border-color: color-mix(in srgb, var(--blue) 40%, var(--border));
   color: var(--blue);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .settings-module-level.danger {
@@ -443,7 +443,7 @@
 .settings-module-description {
   overflow: hidden;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -489,7 +489,7 @@
   border-radius: 7px;
   background: color-mix(in srgb, var(--blue) 7%, var(--surface-2));
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.55;
 }
 
@@ -529,7 +529,7 @@
   background: var(--bg);
   color: var(--text);
   padding: 6px 9px;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .settings-module-content textarea {
@@ -601,13 +601,13 @@
 }
 
 .backup-passphrase-heading strong {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .backup-passphrase-heading small,
 .backup-passphrase-help small {
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.45;
 }
 
@@ -615,7 +615,7 @@
   display: grid;
   gap: 5px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .backup-passphrase-panel input {
@@ -626,7 +626,7 @@
   border-radius: 6px;
   background: var(--bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .backup-secret-field {
@@ -660,7 +660,7 @@
 
 .backup-passphrase-help > span {
   color: var(--danger);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .backup-passphrase-actions {
@@ -708,12 +708,12 @@
 
 .settings-inline-state strong {
   color: var(--text);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .settings-inline-state small {
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.45;
 }
 
@@ -744,7 +744,7 @@
   align-items: center;
   gap: 7px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .settings-dirty-dot {
@@ -762,7 +762,7 @@
   padding: 1px 5px;
   background: color-mix(in srgb, var(--warning) 11%, transparent);
   color: var(--warning);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -900,13 +900,13 @@
 .about-product p {
   margin: 3px 0 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .about-product > strong {
   color: var(--accent);
   font-family: SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
@@ -928,14 +928,14 @@
   align-items: center;
   gap: 5px;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .about-release-meta dd {
   margin: 5px 0 0;
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 @media (max-width: 620px) {

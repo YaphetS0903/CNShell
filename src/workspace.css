@@ -1,0 +1,369 @@
+/* Shared surfaces and controls. Theme colors come from the active palette. */
+:root {
+  --selected: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --hover: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --focus-ring: color-mix(in srgb, var(--accent) 70%, var(--border));
+  --control-size: 32px;
+  --panel-inset: 14px;
+  --chrome-height: 44px;
+  --ui-font: 13px;
+  --small-font: 12px;
+}
+.app-shell {
+  font-size: var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
+}
+.app-shell :is(button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.app-shell button:not(:disabled) {
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.app-shell .icon-button,
+.tool-popover > summary {
+  color: var(--muted);
+  width: var(--control-size);
+  height: var(--control-size);
+  flex-shrink: 0;
+  padding: 0;
+}
+.app-shell .icon-button:not(:disabled):hover,
+.tool-popover > summary:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.app-shell .icon-button.is-active,
+.tool-popover[open] > summary,
+.tool-popover > summary.is-active {
+  background: var(--selected);
+  color: var(--accent);
+}
+.tool-popover {
+  position: relative;
+  flex: none;
+}
+.tool-popover > summary {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 6px;
+}
+.tool-popover > summary::-webkit-details-marker {
+  display: none;
+}
+.tool-options,
+.app-shell
+  :is(
+    .context-menu,
+    .file-action-menu,
+    .tab-context-menu,
+    .file-column-picker > div
+  ) {
+  padding: 5px;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  background: var(--surface-2);
+  border-radius: 9px;
+  width: max-content;
+  min-width: 142px;
+  max-height: min(350px, 64vh);
+  overflow: auto;
+}
+.tool-options {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  color: var(--text);
+}
+.tool-options > button,
+.app-shell :is(.context-menu, .tab-context-menu, .file-action-menu) button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  font-size: var(--small-font);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  white-space: nowrap;
+}
+.tool-options > button:hover,
+.app-shell
+  :is(.context-menu, .tab-context-menu, .file-action-menu)
+  button:hover {
+  background: var(--surface-3);
+}
+.tool-options .panel-font-size-control {
+  color: var(--text);
+  --control-size: 29px;
+}
+.tool-options .panel-font-size-control output {
+  font-size: 12px;
+  min-width: 54px;
+  text-align: center;
+}
+.titlebar {
+  background: var(--surface);
+  border-color: var(--border-soft);
+  padding-right: 18px;
+}
+.titlebar .brand {
+  gap: 10px;
+}
+.brand strong {
+  font-size: 17px;
+  font-weight: 680;
+}
+.brand span {
+  font-size: 12px;
+  color: var(--muted);
+  padding-left: 12px;
+}
+.titlebar nav {
+  gap: 5px;
+  --control-size: 34px;
+}
+.titlebar nav > .toolbar-separator {
+  margin: 0 2px;
+}
+.titlebar nav .icon-button svg {
+  width: 19px;
+  height: 19px;
+}
+.titlebar-context {
+  gap: 10px;
+}
+.titlebar-context strong {
+  font-size: 13px;
+}
+.titlebar-context small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.app-shell .status-dot {
+  width: 8px;
+  height: 8px;
+  box-shadow: none;
+  flex: none;
+}
+.connections-sidebar,
+.monitor-sidebar {
+  border: 0;
+}
+.app-shell .panel-resizer {
+  background: var(--surface);
+}
+.app-shell .panel-resizer.vertical {
+  background: linear-gradient(
+    to right,
+    var(--surface) 2px,
+    var(--border) 2px 3px,
+    var(--surface) 3px
+  );
+}
+.app-shell .panel-resizer.horizontal {
+  background: linear-gradient(
+    var(--terminal-area-background, var(--bg)) 2px,
+    var(--border) 2px 3px,
+    var(--surface) 3px
+  );
+}
+.app-shell .panel-resizer:is(:hover, :focus-visible) {
+  background: var(--selected);
+}
+.app-shell .panel-resizer::after {
+  background: var(--accent);
+}
+.app-shell .button {
+  font-size: var(--small-font);
+  font-weight: 550;
+  min-height: 34px;
+}
+.app-shell .button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.app-shell .button.primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+.app-shell .button.secondary:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.app-shell .modal-backdrop {
+  background: #05090f99;
+  backdrop-filter: blur(4px);
+}
+.app-shell .modal-header {
+  padding-inline: 20px 12px;
+  flex-basis: 52px;
+}
+.app-shell .modal-header h2 {
+  font-size: 16px;
+}
+.app-shell .modal-body {
+  font-size: 13px;
+}
+.modal-body
+  :is(
+    input:not([type="range"], [type="checkbox"], [type="radio"]),
+    select,
+    textarea
+  ) {
+  font-size: 13px;
+}
+.modal-body :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.app-shell .loading-state,
+.app-shell .empty-files {
+  font-size: 13px;
+}
+.welcome-mark {
+  width: 68px;
+  height: 68px;
+  margin-bottom: 18px;
+  box-shadow: none;
+  border-radius: 16px;
+}
+.welcome-workspace {
+  padding: 18px;
+  overflow: auto;
+}
+.welcome-workspace h2 {
+  margin: 8px 0 0;
+  font-size: 23px;
+}
+.welcome-workspace p {
+  font-size: 14px;
+  margin: 10px 0 20px;
+}
+.welcome-workspace .eyebrow {
+  font-size: 13px;
+  color: var(--accent);
+}
+.welcome-workspace .shortcut-row {
+  margin-top: 24px;
+  gap: 8px;
+  font-size: 12px;
+}
+.welcome-workspace .shortcut-row kbd {
+  font-size: 12px;
+}
+.welcome-workspace .shortcut-row span:not(:last-child) {
+  margin-right: 10px;
+}
+.welcome-workspace .button + .button {
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .titlebar nav {
+    gap: 2px;
+    --control-size: 30px;
+  }
+  .titlebar .brand {
+    min-width: 0;
+  }
+}
+@media (max-width: 1150px) {
+  .app-shell.monitor-open:not(.connections-open) .app-body {
+    grid-template-columns: min(34%, var(--monitor-width)) 5px minmax(0, 1fr);
+  }
+  .app-shell.monitor-open:not(.connections-open) .monitor-sidebar {
+    display: flex !important;
+  }
+  .app-shell.monitor-open:not(.connections-open) .monitor-resizer {
+    display: block;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell button {
+    transition: none;
+  }
+}
+
+/* Form hierarchy shared by preferences, connection editing and command dialogs. */
+.modal .settings-search-box input:focus-visible {
+  outline: 0;
+}
+.modal .settings-search-box:focus-within {
+  box-shadow: 0 0 0 2px var(--selected);
+}
+.modal .settings-card h3,
+.connection-form .form-section-title > span {
+  font-size: 14px;
+  font-weight: 620;
+}
+.modal .form-section-title small,
+.modal .connection-options small,
+.settings-shell .settings-card small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.modal .form-grid > label,
+.modal .form-grid .field-group,
+.modal .check-row,
+.terminal-preferences-grid :is(label, legend, button) {
+  font-size: 12px;
+}
+.connection-form .connection-options > summary {
+  min-height: 42px;
+  font-size: 13px;
+}
+.connection-form .connection-options[open] {
+  border-color: var(--border);
+}
+.connection-form .connection-options > summary:hover {
+  background: var(--hover);
+}
+.modal .terminal-preferences-grid button.active {
+  border-color: var(--focus-ring);
+  background: var(--selected);
+}
+.modal .terminal-preferences-grid button {
+  font-size: 12px;
+}
+.modal .settings-module-description {
+  font-size: 12px;
+}
+.modal .settings-footer .button {
+  min-height: 36px;
+  font-size: 13px;
+}
+.app-shell .command-group h3,
+.app-shell .command-card-fill strong,
+.app-shell .commands-panel input {
+  font-size: 13px;
+}
+.app-shell .command-card-fill code,
+.app-shell .command-card-actions button,
+.app-shell .history-list button {
+  font-size: 12px;
+}
+.app-shell .panel-tabs button:not(.icon-button).active {
+  border-bottom-color: var(--accent);
+}
+.app-shell .monitor-sidebar .disk-item small {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .file-toolbar .file-path-control .icon-button {
+  --control-size: 25px;
+}
+.app-shell .terminal-find .icon-button {
+  --control-size: 26px;
+}
+.app-shell .monitor-header-actions .tool-options {
+  right: -18px;
+}

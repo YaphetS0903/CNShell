@@ -24,6 +24,7 @@ mod protocols;
 mod python_automation;
 mod rdp;
 mod serial;
+mod services;
 mod session_log;
 mod sftp;
 mod ssh;
@@ -474,12 +475,18 @@ pub fn run() {
             commands::history_clear,
             commands::workspace_save,
             commands::workspace_load,
+            commands::storage_report,
+            commands::workspace_library_load,
+            commands::workspace_library_save,
             commands::connection_export,
             commands::connection_export_one,
             commands::connection_import_preview,
             commands::connection_snapshots,
             commands::connection_import,
             commands::monitor_snapshot,
+            services::service_list,
+            services::service_action,
+            commands::monitor_process_list,
             commands::monitor_process_signal,
             commands::monitor_network_sockets,
             commands::monitor_network_diagnostic_start,

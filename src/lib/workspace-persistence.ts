@@ -2,7 +2,14 @@ import type { TerminalSession } from "../types";
 import type { TerminalLayout } from "../features/terminal/terminal-layout";
 
 export interface WorkspaceSnapshot {
-  sessions: { id: string; connectionId: string; cwd: string | null }[];
+  sessions: {
+    id: string;
+    connectionId: string;
+    cwd: string | null;
+    filePath?: string;
+    pinned?: boolean;
+  }[];
+  activePanel?: "files" | "commands" | "transfers" | "system";
   activeSessionId: string | null;
   terminalLayout: TerminalLayout | null;
   bottomOpen: boolean;
@@ -18,14 +25,22 @@ export function createWorkspaceSnapshot(
   activeSessionId: string | null,
   cwdBySession: Map<string, string>,
   layout: Omit<WorkspaceSnapshot, "sessions" | "activeSessionId">,
+  files?: Map<string, { path: string }>,
 ): WorkspaceSnapshot {
   return {
     ...layout,
     sessions: sessions
-      .filter((session) => session.sessionType !== "rdp")
+      .filter(
+        (session) =>
+          session.sessionType === "terminal" || session.sessionType === "mosh",
+      )
       .map((session) => ({
         id: session.id,
         connectionId: session.connectionId,
+        ...(session.pinned && { pinned: true }),
+        ...(files?.has(session.id) && {
+          filePath: files.get(session.id)?.path,
+        }),
         cwd: cwdBySession.get(session.id) ?? null,
       })),
     activeSessionId,

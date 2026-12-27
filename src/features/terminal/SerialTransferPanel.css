@@ -27,7 +27,7 @@
 .serial-transfer-panel label span,
 .serial-transfer-status small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .serial-transfer-panel select {

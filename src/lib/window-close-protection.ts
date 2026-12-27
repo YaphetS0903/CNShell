@@ -1,6 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import { canLeaveEditor, editorHasPendingWork } from "./editor-lifecycle";
+import {
+  canLeaveSettings,
+  settingsHavePendingWork,
+} from "./settings-lifecycle";
 import { hasActiveTransfers } from "./transfer-sync";
 import { useAppStore } from "../store/app-store";
 import { saveBeforeWindowClose } from "./workspace-persistence";
@@ -15,7 +19,13 @@ export function registerWindowCloseProtection(
   let closeUnlisten: (() => void) | undefined;
   let exitUnlisten: (() => void) | undefined;
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (closing || (!editorHasPendingWork() && !hasActiveTransfers())) return;
+    if (
+      closing ||
+      (!settingsHavePendingWork() &&
+        !editorHasPendingWork() &&
+        !hasActiveTransfers())
+    )
+      return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -35,7 +45,7 @@ export function registerWindowCloseProtection(
         )
       )
         return;
-      if (!canLeaveEditor()) return;
+      if (!canLeaveEditor() || !canLeaveSettings()) return;
       closing = true;
       try {
         await saveBeforeWindowClose(

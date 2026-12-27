@@ -38,6 +38,9 @@ export function Modal({
       focusable()[0]
     )?.focus();
     const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const dialogs = document.querySelectorAll('.modal[aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== dialog) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onCloseRef.current();

@@ -152,6 +152,7 @@ describe("BatchExecutionDialog", () => {
         lastError: null,
       };
       useAppStore.getState().addSession(session);
+      return session;
     });
     render(
       <BatchExecutionDialog
@@ -225,10 +226,7 @@ describe("BatchExecutionDialog", () => {
       name: "按文件夹筛选目标",
     });
     await within(folderSelect).findByRole("option", { name: "生产" });
-    await user.selectOptions(
-      folderSelect,
-      "production",
-    );
+    await user.selectOptions(folderSelect, "production");
     await user.selectOptions(
       screen.getByRole("combobox", { name: "按标签筛选目标" }),
       "生产",

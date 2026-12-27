@@ -1,4 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { save } from "@tauri-apps/plugin-dialog";
+import {
+  act,
+  waitFor,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../store/app-store";
@@ -77,6 +84,46 @@ describe("SystemInfoPanel", () => {
     vi.spyOn(api, "systemInfo").mockResolvedValue(info);
   });
 
+  it("does not display or export the previous session on failure, and retries in place", async () => {
+    const next = { ...info, hostname: "other-host" };
+    vi.mocked(api.systemInfo)
+      .mockResolvedValueOnce(info)
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce(next);
+    vi.mocked(save).mockResolvedValueOnce("/mock/next.json");
+    const exporter = vi
+      .spyOn(api, "exportSystemInfo")
+      .mockResolvedValue(undefined);
+    const view = render(<SystemInfoPanel sessionId="one" />);
+    await screen.findByText(info.hostname);
+    view.rerender(<SystemInfoPanel sessionId="two" />);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(screen.queryByText(info.hostname)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "复制系统信息" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(retry);
+    await screen.findByText(next.hostname);
+    fireEvent.click(screen.getByRole("button", { name: "导出系统信息" }));
+    await waitFor(() =>
+      expect(exporter).toHaveBeenCalledWith(next, "/mock/next.json"),
+    );
+    expect(api.systemInfo).toHaveBeenCalledTimes(3);
+  });
+  it("ignores slow results from the previous tab", async () => {
+    let finish!: (data: SystemInfo) => void;
+    vi.mocked(api.systemInfo).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const view = render(<SystemInfoPanel sessionId="slow" />);
+    view.rerender(<SystemInfoPanel sessionId="fast" />);
+    await screen.findByText(info.hostname);
+    await act(async () => finish({ ...info, hostname: "late" }));
+    expect(screen.queryByText("late")).not.toBeInTheDocument();
+    expect(screen.getByText(info.hostname)).toBeInTheDocument();
+  });
   it("separates overview, resources, interfaces and disks into discoverable tabs", async () => {
     render(<SystemInfoPanel sessionId="session-1" />);
 

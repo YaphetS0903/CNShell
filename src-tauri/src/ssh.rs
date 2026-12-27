@@ -270,6 +270,7 @@ pub struct TerminalHandle {
     pub session: Session,
     pub channel: Channel,
     pub closed: bool,
+    reconnecting: bool,
     pub cols: u32,
     pub rows: u32,
     pub agent_forwarding: bool,
@@ -1632,6 +1633,7 @@ fn open_pty(
         session: connected.session.clone(),
         channel,
         closed: false,
+        reconnecting: false,
         cols,
         rows,
         agent_forwarding,
@@ -1731,10 +1733,14 @@ fn spawn_reader(
                         terminal.x11_enabled,
                     )
                 };
+                handle.lock().reconnecting = true;
                 fail_zmodem_for_disconnect(&app, &session_id, &handle);
                 let mut recovered = false;
                 let mut last_error = read_error.unwrap_or_else(|| "SSH 服务端已关闭会话".into());
                 for (attempt, delay) in RECONNECT_DELAYS.iter().enumerate() {
+                    if handle.lock().closed || manager.get(&session_id).is_err() {
+                        return;
+                    }
                     let _ = app.emit(
                         "terminal-status",
                         TerminalStatus {
@@ -1754,6 +1760,9 @@ fn spawn_reader(
                     }
                     match manager.acquire_transport(&db, &profile, false).await {
                         Ok(transport) => {
+                            if handle.lock().closed || manager.get(&session_id).is_err() {
+                                return;
+                            }
                             let profile_clone = profile.clone();
                             match tokio::task::spawn_blocking(move || {
                                 open_pty(
@@ -1769,7 +1778,13 @@ fn spawn_reader(
                             .await
                             {
                                 Ok(Ok(replacement)) => {
-                                    *handle.lock() = replacement;
+                                    {
+                                        let mut current = handle.lock();
+                                        if current.closed || manager.get(&session_id).is_err() {
+                                            return;
+                                        }
+                                        *current = replacement;
+                                    }
                                     let _ = app.emit(
                                         "terminal-output",
                                         TerminalOutput {
@@ -1808,7 +1823,9 @@ fn spawn_reader(
                     last_keepalive = Instant::now();
                     continue;
                 }
-                manager.remove(&session_id);
+                if manager.remove(&session_id).is_none() {
+                    return;
+                }
                 let _ = logs.stop(&session_id);
                 let _ = app.emit(
                     "terminal-status",
@@ -2214,6 +2231,8 @@ pub async fn zmodem_cancel(
 }
 
 pub struct RemoteCommandResult {
+    /// SSH channel open request/response, before the remote command runs.
+    pub channel_open_ms: f64,
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
@@ -2338,7 +2357,9 @@ fn execute_command_on_session(
         .max(1);
     session.set_timeout(session_timeout);
     let result = (|| {
+        let started_open = Instant::now();
         let mut channel = session.channel_session()?;
+        let channel_open_ms = started_open.elapsed().as_secs_f64() * 1000.0;
         channel.exec(command)?;
         transport.set_nonblocking(true)?;
         session.set_blocking(false);
@@ -2395,6 +2416,7 @@ fn execute_command_on_session(
         }
         channel.wait_close()?;
         Ok(RemoteCommandResult {
+            channel_open_ms,
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
             stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
             exit_code: channel.exit_status()?,
@@ -2466,6 +2488,17 @@ fn validate_terminal_size(cols: u32, rows: u32) -> AppResult<()> {
     if !(1..=1000).contains(&cols) || !(1..=500).contains(&rows) {
         return Err(AppError::Validation("PTY 尺寸超出允许范围".into()));
     }
+    Ok(())
+}
+
+// Serialize cancellation with publication of the replacement PTY.
+pub fn request_cancel_reconnect(manager: &SessionManager, session_id: &str) -> AppResult<()> {
+    let handle = manager.get(session_id)?;
+    let mut current = handle.lock();
+    if current.closed || !current.reconnecting {
+        return Err(AppError::Unavailable("重连已结束，当前会话保持不变".into()));
+    }
+    current.closed = true;
     Ok(())
 }
 

@@ -11,6 +11,7 @@ import "./features/settings/settings.css";
 import "./panel-font-size.css";
 import "./accessibility.css";
 import App from "./App";
+import "./workspace.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode><App /></StrictMode>

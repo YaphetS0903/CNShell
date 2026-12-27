@@ -18,7 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
 import type { SystemInfo } from "../../types";
 import { IconButton } from "../../components/IconButton";
@@ -27,18 +27,25 @@ import { useAppStore } from "../../store/app-store";
 import { NetworkDiagnostics } from "./NetworkDiagnostics";
 import { isTemporaryDisk } from "../../lib/runtime-metrics";
 import "./SystemInfoPanel.css";
+import { ServiceManager } from "./ServiceManager";
 
-type SectionId = "overview" | "resources" | "network" | "disks" | "connections";
+type SectionId =
+  "overview" | "resources" | "network" | "disks" | "connections" | "services";
 
 const sections: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "overview", label: "概览", icon: LayoutDashboard },
   { id: "resources", label: "CPU 与内存", icon: Cpu },
   { id: "network", label: "网络", icon: Network },
   { id: "disks", label: "磁盘", icon: HardDrive },
+  { id: "services", label: "系统服务", icon: Activity },
   { id: "connections", label: "端口与连接", icon: Activity },
 ];
 
 export function SystemInfoPanel({ sessionId }: { sessionId: string }) {
+  return <SessionSystemInfo key={sessionId} sessionId={sessionId} />;
+}
+
+function SessionSystemInfo({ sessionId }: { sessionId: string }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [collectedAt, setCollectedAt] = useState<Date | null>(null);
@@ -46,20 +53,29 @@ export function SystemInfoPanel({ sessionId }: { sessionId: string }) {
   const { setError } = useAppStore(
     useShallow((state) => ({ setError: state.setError })),
   );
-  const load = useCallback(() => {
+  const [revision, refresh] = useState(0);
+  const load = () => refresh((value) => value + 1);
+  useEffect(() => {
+    let disposed = false;
     setLoading(true);
-    api
+    setInfo(null);
+    void api
       .systemInfo(sessionId)
       .then((value) => {
+        if (disposed) return;
         setInfo(value);
         setCollectedAt(new Date());
       })
-      .catch((reason) => setError(errorMessage(reason)))
-      .finally(() => setLoading(false));
-  }, [sessionId, setError]);
-  useEffect(() => {
-    load();
-  }, [load]);
+      .catch((reason) => {
+        if (!disposed) setError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (!disposed) setLoading(false);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [revision, sessionId, setError]);
   if (loading)
     return (
       <div className="loading-state">
@@ -72,17 +88,19 @@ export function SystemInfoPanel({ sessionId }: { sessionId: string }) {
       <div className="empty-files">
         <ServerCog size={28} />
         无法读取系统信息
+        <button type="button" className="button secondary" onClick={load}>
+          重试
+        </button>
       </div>
     );
 
   const text = JSON.stringify(info, null, 2);
   const exportInfo = async () => {
-    const path = await save({
-      defaultPath: `${info.hostname}-system-info.json`,
-    });
-    if (!path) return;
     try {
-      await api.exportSystemInfo(sessionId, path);
+      const path = await save({
+        defaultPath: `${info.hostname}-system-info.json`,
+      });
+      if (path) await api.exportSystemInfo(info, path);
     } catch (error) {
       setError(errorMessage(error));
     }
@@ -172,6 +190,9 @@ export function SystemInfoPanel({ sessionId }: { sessionId: string }) {
           <Interfaces info={info} onError={setError} />
         )}
         {activeSection === "disks" && <Disks info={info} onError={setError} />}
+        {activeSection === "services" && (
+          <ServiceManager sessionId={sessionId} hostname={info.hostname} />
+        )}
         {activeSection === "connections" && (
           <NetworkDiagnostics
             sessionId={sessionId}

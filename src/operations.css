@@ -1,0 +1,106 @@
+.ops {
+  font-size: 13px;
+  line-height: 1.55;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.ops fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.ops p,
+.ops pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ops-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  min-width: 0;
+}
+.ops small,
+.ops span,
+.ops summary {
+  color: var(--muted);
+}
+.ops input,
+.ops select,
+.ops button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 5px 9px;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ops button,
+.ops summary {
+  cursor: pointer;
+}
+.ops button:hover:not(:disabled),
+.ops button[aria-pressed="true"],
+.ops button.primary {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.ops button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ops-scroll {
+  overflow: auto;
+  max-height: 34vh;
+  display: grid;
+  gap: 6px;
+}
+.ops-host {
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.ops-host svg,
+.ops-tag {
+  color: var(--accent);
+}
+.ops [role="alert"],
+.ops-production {
+  color: var(--danger, #d75443);
+}
+.ops.services {
+  padding: 10px;
+  overflow: auto;
+  align-content: start;
+  min-height: 0;
+}
+.recovery {
+  position: absolute;
+  z-index: 12;
+  top: 6px;
+  right: 12px;
+  max-width: 94%;
+  padding: 5px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.recovery span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 45ch;
+}

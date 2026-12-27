@@ -1,6 +1,7 @@
 import { History, Pencil, PencilLine, Pin, Play, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconButton } from "../../components/IconButton";
+import { useAppStore } from "../../store/app-store";
 import { api } from "../../lib/api";
 import type {
   CommandHistorySummary,
@@ -63,16 +64,24 @@ const formatHistoryTime = (value: string) => {
       }).format(date);
 };
 
-export function CommandPanel({
-  session,
-  onError,
-}: {
+interface CommandPanelProps {
   session: TerminalSession;
   onError: (message: string | null) => void;
-}) {
+}
+export function CommandPanel(props: CommandPanelProps) {
+  return <SessionCommands key={props.session.id} {...props} />;
+}
+
+function SessionCommands({ session, onError }: CommandPanelProps) {
   const [snippets, setSnippets] = useState<CommandSnippet[]>([]);
   const [history, setHistory] = useState<CommandHistorySummary[]>([]);
-  const [draft, setDraft] = useState("");
+  const commands = useMemo(
+    () => history.map((item) => item.command),
+    [history],
+  );
+  const draft = useAppStore((state) => state.commandDrafts[session.id] ?? "");
+  const updateDraft = useAppStore((state) => state.setCommandDraft);
+  const setDraft = (value: string) => updateDraft(session.id, value);
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
   const [editingSnippet, setEditingSnippet] = useState<CommandSnippet | null>(
     null,
@@ -112,8 +121,8 @@ export function CommandPanel({
     try {
       await api.terminalInput(session.id, `${command}\n`);
       publishRecordableCommand(session.connectionId, command);
+      updateDraft(session.id, "", draft);
       await api.addHistory(session.connectionId, command);
-      setDraft("");
       setHistory(await api.listHistorySummary(session.connectionId));
     } catch (error) {
       onError(String(error));
@@ -138,7 +147,7 @@ export function CommandPanel({
         command: value.command,
         tags: snippetTags(value.group, value.pinned),
       });
-      setDraft("");
+      updateDraft(session.id, "", draft);
       setEditingSnippet(null);
       load();
     } catch (error) {
@@ -181,7 +190,7 @@ export function CommandPanel({
       <SmartCommandEntry
         session={session}
         snippets={snippets}
-        history={history.map((item) => item.command)}
+        history={commands}
         draft={draft}
         setDraft={setDraft}
         onRun={run}

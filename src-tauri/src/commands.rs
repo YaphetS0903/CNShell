@@ -2194,7 +2194,14 @@ pub async fn terminal_resize(
 }
 
 #[tauri::command]
-pub async fn terminal_close(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
+pub async fn terminal_close(
+    state: State<'_, AppState>,
+    session_id: String,
+    only_reconnecting: Option<bool>,
+) -> AppResult<()> {
+    if only_reconnecting.unwrap_or(false) {
+        crate::ssh::request_cancel_reconnect(&state.sessions, &session_id)?;
+    }
     let online_rooms = state
         .relay_terminal
         .list()
@@ -2228,6 +2235,7 @@ pub async fn terminal_close(state: State<'_, AppState>, session_id: String) -> A
         state.sessions.remove_external(&session_id);
     }
     let _ = state.logs.stop(&session_id);
+    state.logs.forget(&session_id);
     state.monitor.remove(&session_id);
     for (workspace_id, room_id) in collaboration_rooms {
         let _ = crate::team::record_local_audit(
@@ -2484,6 +2492,7 @@ pub async fn sftp_save_text(
     path: String,
     content: String,
     expected_modified_at: Option<u64>,
+    backup: Option<bool>,
 ) -> AppResult<()> {
     crate::sftp::save_text(
         state.db.clone(),
@@ -2492,6 +2501,7 @@ pub async fn sftp_save_text(
         path,
         content,
         expected_modified_at,
+        backup.unwrap_or(false),
     )
     .await
 }
@@ -2624,35 +2634,61 @@ pub async fn transfer_resume(state: State<'_, AppState>, id: String) -> AppResul
     }
 }
 
+fn retry_session_id(
+    sessions: &SessionManager,
+    original: &str,
+    connection_id: Option<&str>,
+    replacement: Option<String>,
+) -> AppResult<String> {
+    let candidate = replacement.as_deref().unwrap_or(original);
+    if candidate != original && connection_id.is_none() {
+        return Err(AppError::Validation(
+            "旧任务没有记录连接信息，请重新选择文件发起传输".into(),
+        ));
+    }
+    let profile = sessions
+        .profile(candidate)
+        .map_err(|_| AppError::Unavailable("传输连接已断开，请先重新连接原服务器".into()))?;
+    if connection_id.is_some_and(|id| profile.id != id) {
+        return Err(AppError::Validation("重试必须使用原传输连接".into()));
+    }
+    Ok(candidate.to_owned())
+}
+
 #[tauri::command]
 pub async fn transfer_retry(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
+    session_id: Option<String>,
 ) -> AppResult<TransferTask> {
     let old = state
         .db
-        .transfers()
+        .transfer_by_id(&id)
         .await?
-        .into_iter()
-        .find(|item| item.id == id)
         .ok_or_else(|| AppError::NotFound(format!("传输 {id}")))?;
     if !["failed", "cancelled"].contains(&old.status.as_str()) {
         return Err(AppError::Validation("只有失败或已取消任务可以重试".into()));
     }
     let input = TransferInput {
-        session_id: old.session_id,
+        session_id: retry_session_id(
+            &state.sessions,
+            &old.session_id,
+            old.connection_id.as_deref(),
+            session_id,
+        )?,
         direction: old.direction,
         source: old.source,
         destination: old.destination,
         conflict_policy: old.conflict_policy,
     };
-    crate::sftp::enqueue(
+    crate::sftp::enqueue_with_id(
         app,
         state.db.clone(),
         state.sessions.clone(),
         state.transfers.clone(),
         input,
+        uuid::Uuid::parse_str(&old.id).unwrap_or_else(|_| uuid::Uuid::new_v4()),
     )
     .await
 }
@@ -2806,6 +2842,83 @@ pub async fn workspace_save(state: State<'_, AppState>, value: serde_json::Value
     state.db.save_workspace(&value).await
 }
 #[tauri::command]
+pub async fn storage_report(
+    state: State<'_, AppState>,
+    days: u64,
+    mb: u64,
+    plan: Option<String>,
+) -> AppResult<serde_json::Value> {
+    let (history, transfers): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM command_history),(SELECT COUNT(*) FROM transfer_tasks)",
+    )
+    .fetch_one(&state.db.pool)
+    .await?;
+    let logs = state.logs.clone();
+    tokio::task::spawn_blocking(move || storage_summary(logs, days, mb, plan))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .map(|mut v| {
+            v["history"] = history.into();
+            v["transfers"] = transfers.into();
+            v
+        })
+}
+
+fn storage_summary(
+    logs: crate::session_log::SessionLogManager,
+    days: u64,
+    mb: u64,
+    plan: Option<String>,
+) -> AppResult<serde_json::Value> {
+    fn cache_bytes(dir: &std::path::Path, depth: usize) -> Option<u64> {
+        let meta = match std::fs::symlink_metadata(dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+            _ => return None,
+        };
+        if meta.is_file() {
+            return Some(meta.len());
+        }
+        if !meta.is_dir() {
+            return Some(0);
+        }
+        if depth == 0 {
+            return None;
+        }
+        let mut size = 0u64;
+        for entry in std::fs::read_dir(dir).ok()? {
+            size = size.saturating_add(cache_bytes(&entry.ok()?.path(), depth - 1)?);
+        }
+        Some(size)
+    }
+    let usage = logs.storage(days, mb, plan)?;
+    let temp = std::env::temp_dir();
+    Ok(serde_json::json!({
+      "logs": usage,
+      "preview": cache_bytes(&temp.join("CNshellPreview"),6),
+      "editor": cache_bytes(&temp.join("CNshellExternalEdit"),6)
+    }))
+}
+#[tauri::command]
+pub async fn workspace_library_load(
+    state: State<'_, AppState>,
+) -> AppResult<Option<serde_json::Value>> {
+    state.db.load_named_state("cnshell.library.v1").await
+}
+#[tauri::command]
+pub async fn workspace_library_save(
+    state: State<'_, AppState>,
+    value: serde_json::Value,
+) -> AppResult<()> {
+    if value.as_array().is_none_or(|a| a.len() > 30) {
+        return Err(AppError::Validation("最多保存 30 个工作区".into()));
+    }
+    state
+        .db
+        .save_named_state("cnshell.library.v1", &value)
+        .await
+}
+#[tauri::command]
 pub async fn workspace_load(state: State<'_, AppState>) -> AppResult<Option<serde_json::Value>> {
     state.db.load_workspace().await
 }
@@ -2884,6 +2997,14 @@ pub async fn monitor_snapshot(
 }
 
 #[tauri::command]
+pub async fn monitor_process_list(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<Vec<ProcessInfo>> {
+    crate::monitor::process_list(&state.db, &state.sessions, &session_id).await
+}
+
+#[tauri::command]
 pub async fn monitor_process_signal(
     state: State<'_, AppState>,
     session_id: String,
@@ -2940,13 +3061,7 @@ pub async fn monitor_system_info(
     crate::monitor::system_info(state.db.clone(), state.sessions.clone(), session_id).await
 }
 #[tauri::command]
-pub async fn monitor_export_system_info(
-    state: State<'_, AppState>,
-    session_id: String,
-    path: String,
-) -> AppResult<()> {
-    let info =
-        crate::monitor::system_info(state.db.clone(), state.sessions.clone(), session_id).await?;
+pub fn monitor_export_system_info(info: SystemInfo, path: String) -> AppResult<()> {
     crate::monitor::export_system_info(std::path::Path::new(&path), &info)
 }
 
@@ -3240,6 +3355,26 @@ fn _assert_state_types(_: Database, _: SessionManager, _: TransferManager, _: Mo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_only_rebinds_to_original_connection() {
+        let manager = SessionManager::default();
+        manager.insert_external("new".into(), profile());
+        let mut other = profile();
+        other.id = "other".into();
+        manager.insert_external("wrong".into(), other);
+        assert_eq!(
+            retry_session_id(&manager, "old", Some("source"), Some("new".into())).unwrap(),
+            "new"
+        );
+        assert!(retry_session_id(&manager, "old", Some("source"), Some("wrong".into())).is_err());
+        assert!(retry_session_id(&manager, "old", None, Some("new".into())).is_err());
+        assert!(retry_session_id(&manager, "old", Some("source"), None).is_err());
+        assert_eq!(
+            retry_session_id(&manager, "new", None, None).unwrap(),
+            "new"
+        );
+    }
+
     fn profile() -> ConnectionProfile {
         ConnectionProfile {
             id: "source".into(),

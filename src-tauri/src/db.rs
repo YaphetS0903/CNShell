@@ -339,13 +339,16 @@ impl Database {
         Ok(())
     }
 
+    pub async fn transfer_by_id(&self, id: &str) -> AppResult<Option<TransferTask>> {
+        Ok(sqlx::query_as("SELECT id,session_id,connection_id,direction,source,destination,total_bytes,transferred_bytes,status,conflict_policy,error,created_at FROM transfer_tasks WHERE id=?").bind(id).fetch_optional(&self.pool).await?)
+    }
     pub async fn transfers(&self) -> AppResult<Vec<TransferTask>> {
-        Ok(sqlx::query_as("SELECT id,session_id,direction,source,destination,total_bytes,transferred_bytes,status,conflict_policy,error,created_at FROM transfer_tasks ORDER BY created_at DESC").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("SELECT id,session_id,connection_id,direction,source,destination,total_bytes,transferred_bytes,status,conflict_policy,error,created_at FROM transfer_tasks ORDER BY created_at DESC").fetch_all(&self.pool).await?)
     }
 
     pub async fn upsert_transfer(&self, task: &TransferTask) -> AppResult<()> {
-        sqlx::query("INSERT INTO transfer_tasks(id,session_id,direction,source,destination,total_bytes,transferred_bytes,status,conflict_policy,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET destination=excluded.destination,total_bytes=excluded.total_bytes,transferred_bytes=excluded.transferred_bytes,status=excluded.status,error=excluded.error")
-            .bind(&task.id).bind(&task.session_id).bind(&task.direction).bind(&task.source).bind(&task.destination).bind(task.total_bytes).bind(task.transferred_bytes).bind(&task.status).bind(&task.conflict_policy).bind(&task.error).bind(&task.created_at).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO transfer_tasks(id,session_id,connection_id,direction,source,destination,total_bytes,transferred_bytes,status,conflict_policy,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,session_id=excluded.session_id,connection_id=excluded.connection_id,destination=excluded.destination,total_bytes=excluded.total_bytes,transferred_bytes=excluded.transferred_bytes,status=excluded.status,error=excluded.error")
+            .bind(&task.id).bind(&task.session_id).bind(&task.connection_id).bind(&task.direction).bind(&task.source).bind(&task.destination).bind(task.total_bytes).bind(task.transferred_bytes).bind(&task.status).bind(&task.conflict_policy).bind(&task.error).bind(&task.created_at).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -554,7 +557,9 @@ impl Database {
             sqlx::query_scalar::<_, String>("SELECT value FROM workspace_state WHERE key='main'")
                 .fetch_optional(&self.pool)
                 .await?;
-        Ok(value.and_then(|v| serde_json::from_str(&v).ok()))
+        value
+            .map(|v| serde_json::from_str(&v).map_err(|error| AppError::Storage(error.to_string())))
+            .transpose()
     }
     pub async fn save_automation_run(&self, run: &AutomationRunRecord) -> AppResult<()> {
         let results = serde_json::to_string(&run.results)
@@ -1372,6 +1377,7 @@ mod tests {
         let mut task = TransferTask {
             id: "renamed-transfer".into(),
             session_id: "session".into(),
+            connection_id: Some("saved-profile".into()),
             direction: "download".into(),
             source: "/remote/file.txt".into(),
             destination: "/local/file.txt".into(),
@@ -1383,6 +1389,7 @@ mod tests {
             created_at: Utc::now().to_rfc3339(),
         };
         db.upsert_transfer(&task).await.unwrap();
+        task.session_id = "reconnected-session".into();
         task.destination = "/local/file (1).txt".into();
         task.total_bytes = 42;
         task.transferred_bytes = 42;
@@ -1391,11 +1398,45 @@ mod tests {
         db.pool.close().await;
         let reopened = Database::open(&path).await.unwrap();
         let persisted = reopened.transfers().await.unwrap().remove(0);
+        assert_eq!(
+            reopened
+                .transfer_by_id(&task.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .session_id,
+            "reconnected-session"
+        );
         assert_eq!(persisted.destination, task.destination);
         assert_eq!(persisted.status, "completed");
         assert_eq!(persisted.transferred_bytes, 42);
     }
 
+    #[tokio::test]
+    async fn named_workspace_remains_independent_and_parse_errors_surface() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("workspace.sqlite"))
+            .await
+            .unwrap();
+        let value = serde_json::json!([{"name":"local"}]);
+        db.save_named_state("cnshell.library.v1", &value)
+            .await
+            .unwrap();
+        db.save_workspace(&serde_json::json!({"sessions":[]}))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE workspace_state SET value='{' WHERE key='main'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(db.load_workspace().await.is_err());
+        assert_eq!(
+            db.load_named_state::<serde_json::Value>("cnshell.library.v1")
+                .await
+                .unwrap(),
+            Some(value)
+        );
+    }
     #[tokio::test]
     async fn migrations_and_connection_round_trip() {
         let directory = tempfile::tempdir().unwrap();
@@ -1800,6 +1841,7 @@ mod tests {
         let task = TransferTask {
             id: "unfinished".into(),
             session_id: "session".into(),
+            connection_id: Some("saved-profile".into()),
             direction: "download".into(),
             source: "/remote/file".into(),
             destination: "/local/file".into(),
@@ -1816,6 +1858,7 @@ mod tests {
         let restored = reopened.transfers().await.unwrap().remove(0);
         assert_eq!(restored.status, "failed");
         assert_eq!(restored.transferred_bytes, 40);
+        assert_eq!(restored.connection_id.as_deref(), Some("saved-profile"));
         assert!(restored.error.unwrap().contains("确认后重试"));
     }
     #[tokio::test]

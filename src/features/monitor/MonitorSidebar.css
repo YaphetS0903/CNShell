@@ -62,3 +62,181 @@
   color: var(--blue);
   font-size: var(--monitor-font-size);
 }
+
+.monitor-stale {
+  padding: 7px 10px;
+  background: var(--surface-2);
+  color: var(--warning);
+  font-size: var(--monitor-font-size);
+  overflow-wrap: anywhere;
+}
+
+.monitor-stale + .monitor-content {
+  opacity: 0.75;
+}
+
+.monitor-sidebar {
+  font-variant-numeric: tabular-nums;
+  --control-size: 28px;
+}
+.app-shell .monitor-sidebar > header {
+  flex-basis: var(--chrome-height);
+  padding-inline: var(--panel-inset) 8px;
+  font-size: 14px;
+}
+.monitor-sidebar > header .live-indicator {
+  flex: none;
+  box-shadow: none;
+}
+.monitor-sidebar .monitor-content {
+  min-height: 0;
+  padding-inline: var(--panel-inset);
+}
+.monitor-content .host-summary {
+  padding: 16px 0 13px;
+}
+.monitor-identity {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 10px;
+}
+.monitor-identity svg {
+  color: var(--accent);
+  grid-row: span 2;
+}
+.monitor-identity strong {
+  font-size: 1.1em;
+}
+.monitor-identity :is(strong, span) {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.monitor-identity span,
+.monitor-content .host-summary small {
+  color: var(--muted);
+  font-size: 0.94em;
+}
+.monitor-content .host-summary small {
+  margin-block: 9px 5px;
+}
+.monitor-content .load-values {
+  margin: 7px 0 0;
+  color: var(--muted);
+  gap: 6px;
+}
+.monitor-content .load-values b {
+  font: inherit;
+  color: var(--text);
+}
+.monitor-content .metric {
+  padding: 13px 0 4px;
+}
+.monitor-content .metric > div:first-child {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.monitor-content .metric span {
+  color: var(--text);
+  font-weight: 600;
+}
+.monitor-content .metric strong {
+  font-size: 1em;
+  font-weight: 500;
+}
+.monitor-content :is(.metric-bar, .mini-progress) {
+  margin-top: 8px;
+  height: 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 24%, var(--surface));
+}
+.monitor-content :is(.metric-bar, .mini-progress) i {
+  background: var(--accent);
+  border-radius: inherit;
+}
+.monitor-content .sparkline {
+  display: block;
+  margin: 1px 0;
+  width: 100%;
+  height: 44px;
+  border: 0;
+}
+.monitor-content .monitor-section {
+  padding: 12px 0;
+}
+.monitor-content .process-section {
+  margin-top: 10px;
+}
+.monitor-content .process-section > button,
+.monitor-content .monitor-section h3 {
+  color: var(--text);
+  font-weight: 600;
+  margin: 0;
+}
+.monitor-content .process-section > button {
+  padding: 3px 0 11px;
+}
+.monitor-content .process-section button span {
+  font-weight: 450;
+}
+.monitor-content .process-list > div {
+  grid-template-columns: minmax(0, 1fr) 3.6em 3.6em;
+  padding: 4px 1px;
+  gap: 3px;
+}
+.monitor-content .process-list .process-list-header {
+  padding-block: 5px;
+  border: 0;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.monitor-content .process-list code {
+  font: inherit;
+  color: inherit;
+}
+.monitor-content .network-values {
+  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 0.95em;
+}
+.monitor-content .network-values span:first-child {
+  color: var(--blue);
+}
+.monitor-content .monitor-history-chart {
+  border: none;
+}
+.monitor-content .monitor-section > small {
+  font-size: 0.91em;
+}
+.monitor-latency {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 9px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+.monitor-latency .monitor-history-chart {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  margin: 0;
+}
+.monitor-latency strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.monitor-content .disk-item {
+  margin-top: 8px;
+}
+.monitor-content .disk-item small {
+  font-size: 0.91em;
+  white-space: normal;
+  line-height: 1.5;
+}
+.app-shell .monitor-sidebar > footer {
+  padding: 11px var(--panel-inset);
+  font-size: 12px;
+}

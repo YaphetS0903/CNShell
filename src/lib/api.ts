@@ -1078,8 +1078,8 @@ export const api = {
   async terminalResize(sessionId: string, cols: number, rows: number) {
     if (isTauri()) await invoke("terminal_resize", { sessionId, cols, rows });
   },
-  async closeTerminal(sessionId: string) {
-    if (isTauri()) await invoke("terminal_close", { sessionId });
+  async closeTerminal(sessionId: string,onlyReconnecting=false) {
+    if (isTauri()) await invoke("terminal_close", { sessionId,onlyReconnecting });
   },
   async startSessionLog(
     sessionId: string,
@@ -1237,6 +1237,7 @@ export const api = {
       path,
       content,
       expectedModifiedAt,
+      backup:localStorage.getItem("cnshell-editor-backup")==="1",
     });
   },
   async createText(sessionId: string, path: string) {
@@ -1297,8 +1298,8 @@ export const api = {
   async cancelTransfer(id: string) {
     return invoke("transfer_cancel", { id });
   },
-  async retryTransfer(id: string) {
-    return invoke<TransferTask>("transfer_retry", { id });
+  async retryTransfer(id: string, sessionId?:string) {
+    return invoke<TransferTask>("transfer_retry", { id, sessionId });
   },
   async pauseTransfer(id: string) {
     return invoke("transfer_pause", { id });
@@ -1313,8 +1314,23 @@ export const api = {
       );
     return () => undefined;
   },
+  async serviceList(sessionId:string): Promise<{name:string;active:string;sub:string;enabled:string;description:string}[]> {
+    if(!isTauri())return [{name:"demo.service",active:"active",sub:"running",enabled:"enabled",description:"预览服务，仅供查看"}];
+    return invoke("service_list",{sessionId});
+  },
+  async serviceAction(sessionId:string,unit:string,action:"start"|"stop"|"restart"|"enable"|"disable"|"logs"):Promise<string>{
+    if(!isTauri())throw new Error("请在桌面端管理已连接主机的服务");
+    return invoke("service_action",{sessionId,unit,action});
+  },
   async monitorSnapshot(sessionId: string): Promise<MonitorSnapshot> {
+    if (!isTauri()) {
+      const {hostname,load,uptimeSeconds,memoryUsedBytes,memoryTotalBytes,swapUsedBytes,swapTotalBytes,disks}=browserSystemInfo;
+      return {sessionId,timestamp:Date.now(),hostname,ip:"192.0.2.20",load,uptimeSeconds,cpuPercent:19,memoryUsedBytes,memoryTotalBytes,swapUsedBytes,swapTotalBytes,disks,processes:[],networks:[],warnings:["预览数据"],cores:[],diskReadBps:null,diskWriteBps:null,latencyMs:null,collectionMs:0};
+    }
     return invoke("monitor_snapshot", { sessionId });
+  },
+  async monitorProcessList(sessionId:string):Promise<ProcessInfo[]> {
+    return invoke("monitor_process_list",{sessionId});
   },
   async signalProcess(
     sessionId: string,
@@ -1363,8 +1379,8 @@ export const api = {
       ? invoke("monitor_system_info", { sessionId })
       : browserSystemInfo;
   },
-  async exportSystemInfo(sessionId: string, path: string): Promise<void> {
-    return invoke("monitor_export_system_info", { sessionId, path });
+  async exportSystemInfo(info: SystemInfo, path: string): Promise<void> {
+    return invoke("monitor_export_system_info", { info, path });
   },
   async rdpPreflight(): Promise<RdpPreflight> {
     return isTauri()
@@ -1582,6 +1598,21 @@ export const api = {
       policy,
       passphrase,
     });
+  },
+  async storageReport(days:number,mb:number,plan:string|null=null):Promise<{
+    logs:{count:number;bytes:number;active:number;files:number;removable:number;plan:string;freed:number;skipped:number};
+    history:number;transfers:number;preview:number|null;editor:number|null;
+  }>{
+    if(!isTauri())throw new Error("请在桌面端统计本机存储");
+    return invoke("storage_report",{days,mb,plan});
+  },
+  async loadLibrary(): Promise<unknown> {
+    if(!isTauri())return JSON.parse(localStorage.getItem("cnshell-preview-workspaces")??"null");
+    return invoke("workspace_library_load");
+  },
+  async saveLibrary(value: unknown): Promise<void> {
+    if(!isTauri())return localStorage.setItem("cnshell-preview-workspaces",JSON.stringify(value));
+    return invoke("workspace_library_save", {value});
   },
   async saveWorkspace(value: unknown): Promise<void> {
     if (isTauri()) await invoke("workspace_save", { value });

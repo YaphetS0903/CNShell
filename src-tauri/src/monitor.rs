@@ -16,27 +16,34 @@ type NetworkSnapshot = (Instant, NetworkCounters);
 pub struct MonitorState {
     cpu: Arc<Mutex<HashMap<String, CpuSnapshot>>>,
     network: Arc<Mutex<HashMap<String, NetworkSnapshot>>>,
+    resources: Arc<Mutex<HashMap<String, ResourceSample>>>,
 }
 
 impl MonitorState {
     pub fn remove(&self, session_id: &str) {
+        self.resources.lock().remove(session_id);
         self.cpu.lock().remove(session_id);
         self.network.lock().remove(session_id);
     }
     #[cfg(test)]
     fn contains(&self, session_id: &str) -> bool {
-        self.cpu.lock().contains_key(session_id) || self.network.lock().contains_key(session_id)
+        self.cpu.lock().contains_key(session_id)
+            || self.network.lock().contains_key(session_id)
+            || self.resources.lock().contains_key(session_id)
     }
 }
 
 const SNAPSHOT_COMMAND: &str = r#"LC_ALL=C; \
 echo __HOST__; hostname 2>/dev/null; hostname -I 2>/dev/null | awk '{print $1}'; cat /proc/uptime 2>/dev/null; cat /proc/loadavg 2>/dev/null; \
-echo __CPU__; head -n1 /proc/stat 2>/dev/null; \
+echo __CPU__; awk '/^cpu/{print}' /proc/stat 2>/dev/null; \
+echo __IO__; for device in /sys/block/*; do case "$device" in */loop*|*/ram*|*/dm-*|*/md*|*/zram*) continue;; esac; if [ -r "$device/stat" ]; then read -r a b read_sectors d e f written_sectors rest < "$device/stat" && echo "$device $read_sectors $written_sectors"; fi; done; \
 echo __MEM__; cat /proc/meminfo 2>/dev/null; \
-echo __PROC__; LC_ALL=C ps -eo pid=,lstart=,user=,pcpu=,pmem=,args= --sort=-pcpu 2>/dev/null | head -n 500; \
+echo __PROC__; LC_ALL=C ps -eo pid=,lstart=,user=,pcpu=,pmem=,args= --sort=-pcpu 2>/dev/null | head -n 5; \
 echo __NET__; cat /proc/net/dev 2>/dev/null; \
 echo __DISK__; df -Pk 2>/dev/null; \
 echo __END__"#;
+
+const PROCESS_COMMAND: &str = "LC_ALL=C ps -eo pid=,lstart=,user=,pcpu=,pmem=,args= --sort=-pcpu";
 
 const SYSTEM_COMMAND: &str = r#"LC_ALL=C; \
 echo __BASIC__; hostname 2>/dev/null; . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Unknown Linux}"; uname -s 2>/dev/null; uname -r 2>/dev/null; uname -m 2>/dev/null; cat /proc/uptime 2>/dev/null; cat /proc/loadavg 2>/dev/null; \
@@ -85,7 +92,7 @@ async fn exec(
     manager: &SessionManager,
     session_id: &str,
     command: &'static str,
-) -> AppResult<String> {
+) -> AppResult<crate::ssh::RemoteCommandResult> {
     exec_cancelable(
         db,
         manager,
@@ -102,7 +109,7 @@ async fn exec_cancelable(
     session_id: &str,
     command: &'static str,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
-) -> AppResult<String> {
+) -> AppResult<crate::ssh::RemoteCommandResult> {
     let profile = manager.profile(session_id)?;
     let result = crate::ssh::execute_pooled_command(
         db,
@@ -114,7 +121,12 @@ async fn exec_cancelable(
         5 * 1024 * 1024,
     )
     .await?;
-    Ok(result.stdout)
+    if result.truncated {
+        return Err(AppError::Unavailable(
+            "采集结果超过 5 MiB，无法展示完整数据".into(),
+        ));
+    }
+    Ok(result)
 }
 
 fn section<'a>(text: &'a str, name: &str, next: &str) -> &'a str {
@@ -160,8 +172,15 @@ fn parse_cpu(line: &str) -> Option<(u64, u64)> {
     if values.len() < 4 {
         return None;
     }
-    let idle = values[3] + values.get(4).copied().unwrap_or(0);
-    Some((values.iter().sum(), idle))
+    let idle = values[3].checked_add(values.get(4).copied().unwrap_or(0))?;
+    // Linux accounts guest time in user and nice already.
+    Some((
+        values
+            .iter()
+            .take(8)
+            .try_fold(0u64, |sum, n| sum.checked_add(*n))?,
+        idle,
+    ))
 }
 
 fn parse_cpu_times(line: &str) -> Option<[u64; 8]> {
@@ -302,6 +321,109 @@ fn capability_warnings(
     warnings
 }
 
+fn parse_processes(body: &str) -> Vec<ProcessInfo> {
+    body.lines()
+        .filter_map(|line| {
+            let c = line.split_whitespace().collect::<Vec<_>>();
+            if c.len() < 10 {
+                return None;
+            }
+            Some(ProcessInfo {
+                pid: c[0].parse().ok()?,
+                started_at: c[1..6].join(" "),
+                user: c[6].into(),
+                cpu_percent: c[7].parse().ok()?,
+                memory_percent: c[8].parse().ok()?,
+                command: c[9..].join(" "),
+            })
+        })
+        .collect()
+}
+
+pub async fn process_list(
+    db: &Database,
+    manager: &SessionManager,
+    session_id: &str,
+) -> AppResult<Vec<ProcessInfo>> {
+    let result = exec(db, manager, session_id, PROCESS_COMMAND).await?;
+    let processes = parse_processes(&result.stdout);
+    if result.exit_code != 0 || processes.is_empty() {
+        return Err(AppError::Unavailable(
+            "无法读取进程列表，请确认远端支持 ps -eo".into(),
+        ));
+    }
+    Ok(processes)
+}
+
+struct ResourceSample {
+    at: Instant,
+    cores: Vec<(String, CpuSnapshot)>,
+    disks: HashMap<String, (u64, u64)>,
+}
+impl ResourceSample {
+    fn parse(cpu: &str, io: &str) -> Self {
+        let cores = cpu
+            .lines()
+            .filter_map(|line| {
+                let name = line.split_whitespace().next()?;
+                name.strip_prefix("cpu")?.parse::<u32>().ok()?;
+                Some((name.to_owned(), parse_cpu(line)?))
+            })
+            .take(1024)
+            .collect();
+        let disks = io
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                Some((
+                    fields.next()?.to_owned(),
+                    (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?),
+                ))
+            })
+            .collect();
+        Self {
+            at: Instant::now(),
+            cores,
+            disks,
+        }
+    }
+    fn rates(&self, old: Option<&Self>) -> (Vec<CoreUsage>, Option<f64>, Option<f64>) {
+        let Some(old) = old else {
+            return (vec![], None, None);
+        };
+        let previous: HashMap<_, _> = old.cores.iter().map(|(k, v)| (k, v)).collect();
+        let cores = self
+            .cores
+            .iter()
+            .filter_map(|(name, (total, idle))| {
+                let (t, i) = previous.get(name)?;
+                let dt = total.checked_sub(*t)?;
+                let di = idle.checked_sub(*i)?;
+                (dt > 0).then(|| CoreUsage {
+                    name: name.clone(),
+                    percent: dt.saturating_sub(di) as f64 * 100.0 / dt as f64,
+                })
+            })
+            .collect();
+        let elapsed = self.at.saturating_duration_since(old.at).as_secs_f64();
+        if elapsed < 0.001 {
+            return (cores, None, None);
+        }
+        let mut rates = None;
+        for (name, (read, write)) in &self.disks {
+            if let Some((r, w)) = old.disks.get(name) {
+                if read < r || write < w {
+                    continue;
+                }
+                let (x, y) = rates.get_or_insert((0.0, 0.0));
+                *x += (read - r) as f64 * 512.0 / elapsed;
+                *y += (write - w) as f64 * 512.0 / elapsed;
+            }
+        }
+        (cores, rates.map(|v| v.0), rates.map(|v| v.1))
+    }
+}
+
 pub async fn snapshot(
     db: Database,
     manager: SessionManager,
@@ -309,11 +431,22 @@ pub async fn snapshot(
     session_id: String,
 ) -> AppResult<MonitorSnapshot> {
     let started = Instant::now();
-    let output = exec(&db, &manager, &session_id, SNAPSHOT_COMMAND).await?;
+    let result = exec(&db, &manager, &session_id, SNAPSHOT_COMMAND).await?;
+    let output = result.stdout;
+    if marker_line_bounds(&output, "__END__", 0).is_none() {
+        return Err(AppError::Unavailable("监控采集未完成，请重试".into()));
+    }
     let host = section(&output, "__HOST__", "__CPU__")
         .lines()
         .collect::<Vec<_>>();
-    let cpu_body = section(&output, "__CPU__", "__MEM__");
+    let cpu_body = section(&output, "__CPU__", "__IO__");
+    let current = ResourceSample::parse(cpu_body, section(&output, "__IO__", "__MEM__"));
+    let (cores, disk_read_bps, disk_write_bps) = {
+        let mut resources = state.resources.lock();
+        let rates = current.rates(resources.get(&session_id));
+        resources.insert(session_id.clone(), current);
+        rates
+    };
     let mem = section(&output, "__MEM__", "__PROC__");
     let proc_body = section(&output, "__PROC__", "__NET__");
     let net_body = section(&output, "__NET__", "__DISK__");
@@ -329,7 +462,7 @@ pub async fn snapshot(
                     if total == 0 {
                         0.0
                     } else {
-                        100.0 * (total - idle) as f64 / total as f64
+                        100.0 * total.saturating_sub(idle) as f64 / total as f64
                     }
                 })
                 .unwrap_or(0.0)
@@ -348,23 +481,7 @@ pub async fn snapshot(
         .and_then(|v| v.split_whitespace().next())
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(0.0) as u64;
-    let processes: Vec<ProcessInfo> = proc_body
-        .lines()
-        .filter_map(|line| {
-            let c = line.split_whitespace().collect::<Vec<_>>();
-            if c.len() < 10 {
-                return None;
-            }
-            Some(ProcessInfo {
-                pid: c[0].parse().ok()?,
-                started_at: c[1..6].join(" "),
-                user: c[6].into(),
-                cpu_percent: c[7].parse().ok()?,
-                memory_percent: c[8].parse().ok()?,
-                command: c[9..].join(" "),
-            })
-        })
-        .collect();
+    let processes = parse_processes(proc_body);
     let current_net = parse_network(net_body);
     let now = Instant::now();
     let previous = state
@@ -404,7 +521,15 @@ pub async fn snapshot(
         networks.len(),
         disks.len(),
     );
+    // A channel may finish collecting after its tab was closed.
+    if let Err(error) = manager.profile(&session_id) {
+        state.remove(&session_id);
+        return Err(error);
+    }
     Ok(MonitorSnapshot {
+        cores,
+        disk_read_bps,
+        disk_write_bps,
         session_id,
         timestamp: chrono::Utc::now().timestamp_millis(),
         hostname,
@@ -420,7 +545,8 @@ pub async fn snapshot(
         memory_total_bytes,
         swap_used_bytes,
         swap_total_bytes,
-        latency_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
+        latency_ms: Some(result.channel_open_ms),
+        collection_ms: started.elapsed().as_secs_f64() * 1000.0,
         processes,
         disks,
         networks,
@@ -624,7 +750,7 @@ pub async fn system_info_cancelable(
     cancelled: Arc<std::sync::atomic::AtomicBool>,
 ) -> AppResult<SystemInfo> {
     let output = exec_cancelable(&db, &manager, &session_id, SYSTEM_COMMAND, cancelled).await?;
-    Ok(parse_system_info(&output))
+    Ok(parse_system_info(&output.stdout))
 }
 
 fn parse_system_info(output: &str) -> SystemInfo {
@@ -750,7 +876,7 @@ pub async fn mcp_system_info_cancelable(
     cancelled: Arc<std::sync::atomic::AtomicBool>,
 ) -> AppResult<McpSystemInfo> {
     let output = exec_cancelable(&db, &manager, &session_id, MCP_SYSTEM_COMMAND, cancelled).await?;
-    Ok(parse_mcp_system_info(&output))
+    Ok(parse_mcp_system_info(&output.stdout))
 }
 
 fn parse_mcp_system_info(output: &str) -> McpSystemInfo {
@@ -890,6 +1016,18 @@ mod tests {
         assert_eq!(info.disks[0].used_bytes, 409_600);
     }
     #[test]
+    fn detailed_processes_are_not_cut_off_after_500_entries() {
+        let input = (1..=525)
+            .map(|pid| format!("{pid} Sun Jul 12 10:00:00 2026 app 0.0 1.0 worker-{pid}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let list = parse_processes(&input);
+        assert_eq!(list.len(), 525);
+        assert_eq!(list[524].pid, 525);
+        assert!(!PROCESS_COMMAND.contains("head"));
+        assert!(SNAPSHOT_COMMAND.contains("head -n 5;"));
+    }
+    #[test]
     fn parses_df() {
         let disks = parse_disks(
             "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 1000 400 600 40% /",
@@ -937,6 +1075,10 @@ mod tests {
     fn monitor_state_is_removed_with_closed_session() {
         let state = MonitorState::default();
         state.cpu.lock().insert("session".into(), (1, 1));
+        state.resources.lock().insert(
+            "session".into(),
+            ResourceSample::parse("cpu0 1 0 1 0", "sda 2 3"),
+        );
         state
             .network
             .lock()
@@ -977,5 +1119,22 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["hostname"], "host");
         assert!(!directory.path().join("system.json.tmp").exists());
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    #[test]
+    fn rates_use_elapsed_time_and_ignore_new_disks() {
+        let mut a = ResourceSample::parse("cpu0 5 0 0 5", "sda 5 6");
+        let b = ResourceSample::parse("cpu0 8 0 0 6\ncpu2 1 2 3 4", "sda 7 10\nsdb 400 500");
+        a.at = b.at - std::time::Duration::from_secs(2);
+        let (cores, r, w) = b.rates(Some(&a));
+        assert_eq!(cores.len(), 1);
+        assert_eq!(cores[0].percent, 75.0);
+        assert_eq!((r, w), (Some(512.0), Some(1024.0)));
+        assert_eq!(b.rates(None).1, None);
+        assert_eq!(parse_cpu("cpu 1 0 0 2 0 0 0 0 1 0"), Some((3, 2)));
     }
 }

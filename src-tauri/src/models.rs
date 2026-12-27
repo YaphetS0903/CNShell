@@ -1100,6 +1100,8 @@ pub struct RemoteFile {
 pub struct TransferTask {
     pub id: String,
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
     pub direction: String,
     pub source: String,
     pub destination: String,
@@ -1185,7 +1187,7 @@ pub struct NetworkDiagnosticResult {
     pub duration_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskInfo {
     pub filesystem: String,
@@ -1208,6 +1210,13 @@ pub struct NetworkInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CoreUsage {
+    pub name: String,
+    pub percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MonitorSnapshot {
     pub session_id: String,
     pub timestamp: i64,
@@ -1221,13 +1230,17 @@ pub struct MonitorSnapshot {
     pub swap_used_bytes: u64,
     pub swap_total_bytes: u64,
     pub latency_ms: Option<f64>,
+    pub collection_ms: f64,
+    pub cores: Vec<CoreUsage>,
+    pub disk_read_bps: Option<f64>,
+    pub disk_write_bps: Option<f64>,
     pub processes: Vec<ProcessInfo>,
     pub disks: Vec<DiskInfo>,
     pub networks: Vec<NetworkInfo>,
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkInterface {
     pub name: String,
@@ -1238,7 +1251,7 @@ pub struct NetworkInterface {
     pub tx_total_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CpuUsageBreakdown {
     pub user_percent: f64,
@@ -1251,7 +1264,7 @@ pub struct CpuUsageBreakdown {
     pub steal_percent: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
     pub hostname: String,
@@ -1489,10 +1502,10 @@ impl Default for TerminalPreferences {
     fn default() -> Self {
         Self {
             font_family: "system".into(),
-            font_size: 13,
-            line_height: 1.25,
+            font_size: 15,
+            line_height: 1.35,
             scrollback: 10_000,
-            cursor_style: "bar".into(),
+            cursor_style: "block".into(),
             cursor_blink: true,
             color_scheme: "cnshell".into(),
         }

@@ -27,6 +27,7 @@ const terminalMock = vi.hoisted(() => {
     onBell: vi.fn(dispose),
     onSelectionChange: vi.fn(dispose),
     onScroll: vi.fn(dispose),
+    onResize: vi.fn(dispose),
     attachCustomKeyEventHandler: vi.fn(),
     hasSelection: vi.fn(() => false),
     getSelection: vi.fn(() => ""),

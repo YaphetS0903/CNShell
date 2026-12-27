@@ -1,7 +1,7 @@
 import type { TerminalPreferences } from "../../types";
 
 const schemes: { value: TerminalPreferences["colorScheme"]; label: string; colors: [string, string, string] }[] = [
-  { value: "cnshell", label: "CNshell", colors: ["#07101d", "#60a5fa", "#4ade80"] },
+  { value: "cnshell", label: "CNshell", colors: ["#0b1016", "#77b3ff", "#58dfae"] },
   { value: "classic", label: "经典", colors: ["#000000", "#e5e5e5", "#cd3131"] },
   { value: "solarizedDark", label: "Solarized", colors: ["#002b36", "#268bd2", "#b58900"] },
   { value: "light", label: "浅色", colors: ["#ffffff", "#1d4ed8", "#047857"] },

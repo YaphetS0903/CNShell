@@ -19,9 +19,9 @@ test("creates a connection and opens browser preview terminal", async ({
   await expect(
     titlebar.getByRole("button", { name: "连接管理器" }),
   ).toHaveCount(0);
-  await expect(
-    titlebar.getByRole("button", { name: "新建连接" }),
-  ).toHaveCount(0);
+  await expect(titlebar.getByRole("button", { name: "新建连接" })).toHaveCount(
+    0,
+  );
   await page
     .locator(".connections-sidebar")
     .getByRole("button", { name: "新建连接" })
@@ -257,16 +257,16 @@ test("exposes import and keyboard-resizable workspace panels", async ({
   const bottomResize = page.getByRole("separator", {
     name: "调整底部工具区高度",
   });
-  await expect(bottomResize).toHaveAttribute("aria-valuenow", "260");
+  await expect(bottomResize).toHaveAttribute("aria-valuenow", "320");
   await bottomResize.press("ArrowUp");
-  await expect(bottomResize).toHaveAttribute("aria-valuenow", "244");
+  await expect(bottomResize).toHaveAttribute("aria-valuenow", "304");
   await page.reload();
   await page
     .getByRole("button", { name: /演示服务器 developer@127\.0\.0\.1:22/ })
     .click();
   await expect(
     page.getByRole("separator", { name: "调整底部工具区高度" }),
-  ).toHaveAttribute("aria-valuenow", "244");
+  ).toHaveAttribute("aria-valuenow", "304");
 });
 
 test("moves connections to trash and restores them", async ({ page }) => {
@@ -534,4 +534,41 @@ test("keeps the inactive connection-folder shortcut hidden", async ({
   await page.goto("/");
   await expect(page.getByRole("button", { name: "新建文件夹" })).toHaveCount(0);
   await expect(page.getByRole("tree", { name: "连接文件夹树" })).toHaveCount(1);
+});
+
+test("keeps terminal and file controls accessible in a narrow workspace", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: /演示服务器 developer@127\.0\.0\.1:22/ })
+    .dblclick();
+  await expect(page.getByRole("tab", { name: "预览终端" })).toHaveCount(1);
+  await expect(
+    page.locator('.connection-row[aria-current="true"]'),
+  ).toContainText("演示服务器");
+  await page.setViewportSize({ width: 900, height: 620 });
+  await page.getByLabel("更多终端工具", { exact: true }).click();
+  const search = page.getByRole("button", { name: "跨标签搜索", exact: true });
+  await expect(search).toBeInViewport({ ratio: 0.98 });
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  const font = page.getByLabel("调整文件区字号", { exact: true });
+  await font.click();
+  const increase = page.getByRole("button", { name: "增大文件区字号" });
+  await increase.click();
+  await expect(page.getByRole("group", { name: "文件区字号" })).toContainText(
+    "14px",
+  );
+  await page.keyboard.press("Escape");
+  await expect(increase).toBeHidden();
+  for (const control of [
+    page.getByRole("navigation", { name: "当前远程路径" }),
+    page.getByLabel("筛选当前目录文件"),
+    page.getByRole("button", { name: "上传文件", exact: true }),
+    font,
+  ]) {
+    await expect(control).toBeInViewport({ ratio: 0.98 });
+    await control.click({ trial: true });
+  }
 });

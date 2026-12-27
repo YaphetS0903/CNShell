@@ -63,6 +63,9 @@ export function TextEditor({
     preserveDraft,
     discardDraft,
   } = useRemoteTextDocument(sessionId, path, connectionId);
+  const [backup, setBackup] = useState(
+    () => localStorage.getItem("cnshell-editor-backup") === "1",
+  );
   const [importing, setImporting] = useState(false);
   const [externalBusy, setExternalBusy] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -73,6 +76,10 @@ export function TextEditor({
     null,
   );
   const editorRef = useRef<CodeEditorActions>(null);
+  const latestContent = useRef(content);
+  useLayoutEffect(() => {
+    latestContent.current = content;
+  }, [content]);
   const canLeave = useCallback(() => {
     if (isSaving() || saving || externalBusyRef.current) {
       setError("正在处理文件，请等待操作完成后关闭");
@@ -125,8 +132,14 @@ export function TextEditor({
     setContent(conflict.local);
     void persist(conflict.remoteModifiedAt, conflict.local);
   };
+  const canUseExternal = () => {
+    if (content === base && !conflict && !unreadableDraft) return true;
+    setError("请先保存或处理内置编辑器中的修改，再使用外部编辑。");
+    return false;
+  };
   const startExternal = async (application?: string) => {
-    if (saving || externalEdit || externalBusyRef.current) return;
+    if (saving || externalEdit || externalBusyRef.current || !canUseExternal())
+      return;
     externalBusyRef.current = true;
     setExternalBusy(true);
     try {
@@ -141,7 +154,8 @@ export function TextEditor({
     }
   };
   const chooseExternal = async () => {
-    if (saving || externalEdit || externalBusyRef.current) return;
+    if (saving || externalEdit || externalBusyRef.current || !canUseExternal())
+      return;
     externalBusyRef.current = true;
     setExternalBusy(true);
     try {
@@ -163,11 +177,18 @@ export function TextEditor({
     }
   };
   const importExternal = async () => {
-    if (!externalEdit || saving || externalBusyRef.current) return;
+    if (!externalEdit || saving || externalBusyRef.current || !canUseExternal())
+      return;
     externalBusyRef.current = true;
     setImporting(true);
     try {
       const snapshot = await api.readExternalEdit(externalEdit.id);
+      if (latestContent.current !== content) {
+        setError(
+          "读取期间内容已更改，已暂停回传。请先保存内置编辑器中的修改。",
+        );
+        return;
+      }
       const success = await persist(
         snapshot.expectedModifiedAt,
         snapshot.content,
@@ -367,6 +388,24 @@ export function TextEditor({
             </>
           )}
           <footer>
+            <label
+              className="check-row"
+              title="每次保存前在远端同目录保留原文件的 .bak 副本，需自行清理。适用于所有内置文本编辑器。"
+            >
+              <input
+                type="checkbox"
+                checked={backup}
+                disabled={saving}
+                onChange={(e) => {
+                  localStorage.setItem(
+                    "cnshell-editor-backup",
+                    e.target.checked ? "1" : "0",
+                  );
+                  setBackup(e.target.checked);
+                }}
+              />
+              保存前备份到远端
+            </label>
             <span>
               {new Blob([content]).size.toLocaleString()} bytes · UTF-8
               {content !== base

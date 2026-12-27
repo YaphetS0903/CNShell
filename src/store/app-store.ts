@@ -45,6 +45,8 @@ interface AppState {
   sessions: TerminalSession[];
   activeSessionId: string | null;
   activePanel: Panel;
+  commandDrafts: Record<string, string>;
+  setCommandDraft: (id: string, draft: string, expected?: string) => void;
   monitor: MonitorSnapshot | null;
   transfers: TransferTask[];
   transferMetrics: Record<string, TransferMetric>;
@@ -92,6 +94,19 @@ export const useAppStore = create<AppState>((set, get) => {
     sessions: [],
     activeSessionId: null,
     activePanel: "files",
+    commandDrafts: {},
+    setCommandDraft: (id, draft, expected) =>
+      set((state) => {
+        if (
+          expected !== undefined &&
+          (state.commandDrafts[id] ?? "") !== expected
+        )
+          return state;
+        const commandDrafts = { ...state.commandDrafts };
+        if (draft) commandDrafts[id] = draft;
+        else delete commandDrafts[id];
+        return { commandDrafts };
+      }),
     monitor: null,
     transfers: [],
     transferMetrics: {},
@@ -162,7 +177,10 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!get().prepareCloseSession(id)) return;
       set((state) => {
         const sessions = state.sessions.filter((session) => session.id !== id);
+        const commandDrafts = { ...state.commandDrafts };
+        delete commandDrafts[id];
         return {
+          commandDrafts,
           sessions,
           activeSessionId:
             state.activeSessionId === id
@@ -173,27 +191,46 @@ export const useAppStore = create<AppState>((set, get) => {
     },
     setPanel: (activePanel) => set({ activePanel }),
     setMonitor: (monitor) => set({ monitor }),
-    setTransfers: (transfers) => set({ transfers }),
+    setTransfers: (transfers) =>
+      set((state) => {
+        const ids = new Set(
+          transfers.filter((t) => t.status === "running").map((t) => t.id),
+        );
+        return {
+          transfers,
+          transferMetrics: Object.fromEntries(
+            Object.entries(state.transferMetrics).filter(([id]) => ids.has(id)),
+          ),
+        };
+      }),
     // Enqueue/retry responses can arrive after a newer progress event.
     addTransfer: (task) => {
-      if (!get().transfers.some((item) => item.id === task.id))
+      const old = get().transfers.find((item) => item.id === task.id);
+      if (
+        !old ||
+        (["failed", "cancelled"].includes(old.status) &&
+          old.createdAt !== task.createdAt)
+      )
         get().upsertTransfer(task);
     },
     upsertTransfer: (task) =>
       set((state) => {
         const previous = state.transfers.find((item) => item.id === task.id);
-        const metric = updateTransferMetric(
-          previous?.status === "running" && task.status === "running"
-            ? state.transferMetrics[task.id]
-            : undefined,
-          task,
-          performance.now(),
-        );
+        const transferMetrics = { ...state.transferMetrics };
+        if (task.status === "running")
+          transferMetrics[task.id] = updateTransferMetric(
+            previous?.status === "running" && task.status === "running"
+              ? state.transferMetrics[task.id]
+              : undefined,
+            task,
+            performance.now(),
+          );
+        else delete transferMetrics[task.id];
         return {
           transfers: previous
             ? state.transfers.map((item) => (item.id === task.id ? task : item))
             : [...state.transfers, task],
-          transferMetrics: { ...state.transferMetrics, [task.id]: metric },
+          transferMetrics,
         };
       }),
     openConnectionEditor: (connection = null) =>

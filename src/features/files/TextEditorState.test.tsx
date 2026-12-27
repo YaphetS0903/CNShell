@@ -180,3 +180,29 @@ it("keeps editing locked until a failed initial read succeeds", async () => {
     ),
   );
 });
+
+it("keeps an unsaved local draft when switching editors or importing external changes", async () => {
+  const start = vi
+    .spyOn(api, "startExternalEdit")
+    .mockResolvedValue({
+      id: "e",
+      localPath: "/copy",
+      remotePath: "/demo.txt",
+      startedAt: "",
+      expectedModifiedAt: 10,
+    });
+  const read = vi.spyOn(api, "readExternalEdit");
+  render(<TextEditor sessionId="s" path="/demo.txt" onClose={vi.fn()} />);
+  const editor = await screen.findByLabelText("远程文本内容");
+  fireEvent.change(editor, { target: { value: "my draft" } });
+  fireEvent.click(screen.getByText("外部应用"));
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "base" } });
+  fireEvent.click(screen.getByText("外部应用"));
+  const send = await screen.findByText("读取并回传");
+  fireEvent.change(editor, { target: { value: "unsubmitted text" } });
+  fireEvent.click(send);
+  expect(read).not.toHaveBeenCalled();
+  expect(api.saveText).not.toHaveBeenCalled();
+  expect(editor).toHaveValue("unsubmitted text");
+});

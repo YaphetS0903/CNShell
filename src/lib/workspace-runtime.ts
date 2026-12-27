@@ -1,8 +1,10 @@
+export const DEFAULT_BOTTOM_HEIGHT = 320;
+
 export const workspaceRuntime={
   cwdBySession:new Map<string,string>(),
   terminalLayout:null as import("../features/terminal/terminal-layout").TerminalLayout|null,
   bottomOpen:true,
-  bottomHeight:260,
+  bottomHeight:DEFAULT_BOTTOM_HEIGHT,
   triggerEventsBySession:new Map<string,import("../features/terminal/terminal-triggers").TriggerEvent[]>(),
   pasteHistory:[] as string[],
   terminalSearchBySession:new Map<string,(query:string)=>import("../features/terminal/terminal-safety").GlobalSearchMatch[]>(),

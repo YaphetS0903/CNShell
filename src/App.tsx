@@ -24,15 +24,21 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 import { useAppStore } from "./store/app-store";
-import type { ConnectionProfile } from "./types";
+import type { ConnectionProfile, TerminalSession } from "./types";
 import { ConnectionSidebar } from "./features/connections/ConnectionSidebar";
 import { ConnectionEditor } from "./features/connections/ConnectionEditor";
 import { errorMessage } from "./lib/format";
+import "./operations.css";
+import { validDirectory } from "./features/files/places";
 import { MonitorSidebar } from "./features/monitor/MonitorSidebar";
 import { IconButton } from "./components/IconButton";
 import { Modal } from "./components/Modal";
 import { clampPanelSize, resizeFromKeyboard } from "./lib/layout";
-import { shellQuote, workspaceRuntime } from "./lib/workspace-runtime";
+import {
+  DEFAULT_BOTTOM_HEIGHT,
+  shellQuote,
+  workspaceRuntime,
+} from "./lib/workspace-runtime";
 import { mapLayoutSessions } from "./features/terminal/terminal-layout";
 import { ErrorToast } from "./components/ErrorToast";
 import {
@@ -47,6 +53,7 @@ import {
 import { McpApprovalCenter } from "./features/mcp/McpApprovalCenter";
 import { RemoteEditorHost } from "./features/files/RemoteEditorHost";
 import { useTransferSync } from "./lib/transfer-sync";
+import { canLeaveSettings } from "./lib/settings-lifecycle";
 import { registerWindowCloseProtection } from "./lib/window-close-protection";
 import "./WorkspaceLayoutMenu.css";
 
@@ -109,6 +116,8 @@ export default function App() {
   const [monitorWidth, setMonitorWidth] = useState(232);
   const [workspacePreset, setWorkspacePreset] =
     useState<WorkspacePreset>("custom");
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [centerOpen, setCenterOpen] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [automationOpen, setAutomationOpen] = useState(false);
   const layoutMenuRef = useRef<HTMLDivElement>(null);
@@ -119,13 +128,15 @@ export default function App() {
     (item) => item.id === activeSession?.connectionId,
   );
   const workspaceRestoreStarted = useRef(false);
-  const workspacePersistenceReady = useRef(false);
+  const workspacePersistence = useRef<
+    "loading" | "preserve" | "ready" | "failed"
+  >(api.isDesktop() ? "loading" : "ready");
   const lastSavedWorkspace = useRef<string | null>(null);
   const workspaceSnapshotRef = useRef<() => WorkspaceSnapshot>(() =>
     createWorkspaceSnapshot([], null, workspaceRuntime.cwdBySession, {
       terminalLayout: null,
       bottomOpen: true,
-      bottomHeight: 260,
+      bottomHeight: DEFAULT_BOTTOM_HEIGHT,
       connectionsOpen: true,
       monitorOpen: true,
       connectionWidth: 260,
@@ -209,6 +220,7 @@ export default function App() {
   }, [layoutMenuOpen]);
   useEffect(() => {
     const openAutomation = () => {
+      if (useAppStore.getState().settingsOpen && !canLeaveSettings()) return;
       setHelpOpen(false);
       setSettingsOpen(false);
       setAutomationOpen(true);
@@ -221,7 +233,9 @@ export default function App() {
       );
   }, [setHelpOpen, setSettingsOpen]);
   const connect = useCallback(
-    async (connection: ConnectionProfile) => {
+    async (
+      connection: ConnectionProfile,
+    ): Promise<TerminalSession | undefined> => {
       if (connection.protocol === "rdp") {
         setConnecting(connection.id);
         try {
@@ -230,7 +244,9 @@ export default function App() {
             setError(check.message);
             return;
           }
-          addSession(await api.rdpOpen(connection.id));
+          const opened = await api.rdpOpen(connection.id);
+          addSession(opened);
+          return opened;
         } catch (reason) {
           setError(errorMessage(reason));
         } finally {
@@ -242,7 +258,12 @@ export default function App() {
       try {
         const session = await api.openTerminal(connection.id, 120, 36);
         addSession(session);
-        const forwards = await api.listForwards(connection.id);
+        const forwards = await api
+          .listForwards(connection.id)
+          .catch((reason) => {
+            setError("读取端口转发配置失败：" + errorMessage(reason));
+            return [];
+          });
         for (const forward of forwards.filter(
           (item) => item.autoStart && item.status !== "running",
         )) {
@@ -254,6 +275,14 @@ export default function App() {
               ),
             );
         }
+        return useAppStore
+          .getState()
+          .sessions.find(
+            (item) =>
+              item.id === session.id &&
+              item.connectionId === connection.id &&
+              item.status === "online",
+          );
       } catch (reason) {
         const errorObject = reason as {
           code?: string;
@@ -277,6 +306,12 @@ export default function App() {
     },
     [addSession, setError],
   );
+  const connectFromLibrary = useCallback(
+    async (profile: ConnectionProfile) => {
+      await connect(profile);
+    },
+    [connect],
+  );
   const trustAndConnect = async () => {
     if (!hostPrompt) return;
     const prompt = hostPrompt;
@@ -295,6 +330,11 @@ export default function App() {
   useEffect(() => {
     if (!api.isDesktop()) return;
     const promise = listen<string>("menu-action", (event) => {
+      if (
+        (event.payload === "new_connection" || event.payload === "show_help") &&
+        !canLeaveSettings()
+      )
+        return;
       if (event.payload === "new_connection") {
         setHelpOpen(false);
         setSettingsOpen(false);
@@ -335,10 +375,11 @@ export default function App() {
       if (!primaryShortcutPressed(event, platform.operatingSystem)) return;
       if (event.key.toLowerCase() === "n") {
         event.preventDefault();
+        if (!canLeaveSettings()) return;
         setHelpOpen(false);
         setSettingsOpen(false);
         openConnectionEditor();
-      } else if (event.key.toLowerCase() === "t") {
+      } else if (!event.shiftKey && event.key.toLowerCase() === "t") {
         event.preventDefault();
         const state = useAppStore.getState();
         const active = state.sessions.find(
@@ -350,6 +391,7 @@ export default function App() {
         if (profile) void connect(profile);
       } else if (event.key === "?") {
         event.preventDefault();
+        if (!canLeaveSettings()) return;
         setSettingsOpen(false);
         setHelpOpen(true);
       }
@@ -364,85 +406,137 @@ export default function App() {
     setHelpOpen,
     setSettingsOpen,
   ]);
+  const restoreWorkspace = useCallback(
+    async (workspace: RestorableWorkspaceSnapshot | null, named = false) => {
+      if (!workspace) {
+        workspacePersistence.current = "ready";
+        return;
+      }
+      // An empty workspace after cancelling or failing to restore must not erase the last one.
+      workspacePersistence.current = "preserve";
+      const entries: WorkspaceSnapshot["sessions"] = (
+        workspace.sessions ??
+        workspace.connectionIds?.map((connectionId) => ({
+          id: crypto.randomUUID(),
+          connectionId,
+          cwd: null,
+        })) ??
+        []
+      ).filter((entry) =>
+        connections.some(
+          (item) => item.id === entry.connectionId && item.protocol === "ssh",
+        ),
+      );
+      if (!entries.length) {
+        if (named) setError("这个工作区的连接均已移除");
+        if (!workspace.sessions?.length && !workspace.connectionIds?.length)
+          workspacePersistence.current = "ready";
+        return;
+      }
+      workspacePersistence.current = "loading";
+      if (
+        !confirm(
+          named
+            ? "另开 " +
+                entries.length +
+                " 个会话，保留当前标签？会按连接配置运行启动命令和自动转发，并恢复目录。"
+            : `恢复上次的 ${entries.length} 个 SSH 会话和布局？将恢复目录，并按连接配置运行启动命令和自动转发。不会重放历史命令。`,
+        )
+      ) {
+        workspacePersistence.current = "preserve";
+        return;
+      }
+      if (typeof workspace.connectionsOpen === "boolean")
+        setConnectionsOpen(workspace.connectionsOpen);
+      if (typeof workspace.monitorOpen === "boolean")
+        setMonitorOpen(workspace.monitorOpen);
+      if (workspace.connectionWidth)
+        setConnectionWidth(clampPanelSize(workspace.connectionWidth, 210, 420));
+      if (workspace.monitorWidth)
+        setMonitorWidth(clampPanelSize(workspace.monitorWidth, 200, 360));
+      if (
+        workspace.activePanel &&
+        ["files", "commands", "transfers", "system"].includes(
+          workspace.activePanel,
+        )
+      )
+        useAppStore.getState().setPanel(workspace.activePanel);
+      const mapped = new Map<string, string>();
+      for (const entry of entries) {
+        const profile = connections.find(
+          (item) => item.id === entry.connectionId,
+        );
+        if (!profile) continue;
+        const created = await connect(profile);
+        if (!created) continue;
+        mapped.set(entry.id, created.id);
+        if (entry.pinned)
+          useAppStore.getState().updateSession(created.id, { pinned: true });
+        if (validDirectory(entry.filePath)) {
+          workspaceRuntime.remoteFileBrowserBySession.set(created.id, {
+            path: entry.filePath,
+            expandedPaths: [],
+          });
+          window.dispatchEvent(
+            new CustomEvent("cnshell-file-path", {
+              detail: { sessionId: created.id, path: entry.filePath },
+            }),
+          );
+        }
+        if (validDirectory(entry.cwd) && !profile.startupCommand?.trim())
+          await api.terminalInput(
+            created.id,
+            `cd -- ${shellQuote(entry.cwd)}\n`,
+          );
+      }
+      const active = mapped.get(workspace.activeSessionId ?? "");
+      if (active) useAppStore.getState().setActiveSession(active);
+      window.dispatchEvent(
+        new CustomEvent("cnshell-restore-layout", {
+          detail: {
+            terminalLayout: workspace.terminalLayout
+              ? mapLayoutSessions(workspace.terminalLayout, mapped)
+              : null,
+            splitSessionId: mapped.get(workspace.splitSessionId ?? "") ?? null,
+            bottomOpen: workspace.bottomOpen ?? true,
+            bottomHeight: workspace.bottomHeight ?? DEFAULT_BOTTOM_HEIGHT,
+          },
+        }),
+      );
+      workspacePersistence.current =
+        mapped.size === entries.length ? "ready" : "preserve";
+    },
+    [connections, connect, setError],
+  );
+  const openNamed = async (snapshot: WorkspaceSnapshot) => {
+    const phase = workspacePersistence.current;
+    if (phase === "loading") {
+      setError("请等待当前工作区恢复完成");
+      return;
+    }
+    try {
+      await restoreWorkspace(snapshot, true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      workspacePersistence.current = phase;
+    }
+  };
   useEffect(() => {
     if (!api.isDesktop() || loading || workspaceRestoreStarted.current) return;
     workspaceRestoreStarted.current = true;
     void api
       .loadWorkspace<RestorableWorkspaceSnapshot>()
       .then(async (workspace) => {
-        if (!workspace) return;
-        if (typeof workspace.connectionsOpen === "boolean")
-          setConnectionsOpen(workspace.connectionsOpen);
-        if (typeof workspace.monitorOpen === "boolean")
-          setMonitorOpen(workspace.monitorOpen);
-        if (workspace.connectionWidth)
-          setConnectionWidth(
-            clampPanelSize(workspace.connectionWidth, 210, 420),
-          );
-        if (workspace.monitorWidth)
-          setMonitorWidth(clampPanelSize(workspace.monitorWidth, 200, 360));
-        const entries = (
-          workspace.sessions ??
-          workspace.connectionIds?.map((connectionId) => ({
-            id: crypto.randomUUID(),
-            connectionId,
-            cwd: null,
-          })) ??
-          []
-        ).filter((entry) =>
-          connections.some(
-            (item) => item.id === entry.connectionId && item.protocol === "ssh",
-          ),
-        );
-        if (
-          !entries.length ||
-          !confirm(
-            `恢复上次的 ${entries.length} 个 SSH 会话和布局？只恢复目录，不会重放历史命令。`,
-          )
-        )
-          return;
-        const mapped = new Map<string, string>();
-        for (const entry of entries) {
-          const profile = connections.find(
-            (item) => item.id === entry.connectionId,
-          );
-          if (!profile) continue;
-          const before = new Set(
-            useAppStore.getState().sessions.map((item) => item.id),
-          );
-          await connect(profile);
-          const created = useAppStore
-            .getState()
-            .sessions.find((item) => !before.has(item.id));
-          if (!created) continue;
-          mapped.set(entry.id, created.id);
-          if (entry.cwd)
-            await api.terminalInput(
-              created.id,
-              `cd -- ${shellQuote(entry.cwd)}\n`,
-            );
-        }
-        const active = mapped.get(workspace.activeSessionId ?? "");
-        if (active) useAppStore.getState().setActiveSession(active);
-        window.dispatchEvent(
-          new CustomEvent("cnshell-restore-layout", {
-            detail: {
-              terminalLayout: workspace.terminalLayout
-                ? mapLayoutSessions(workspace.terminalLayout, mapped)
-                : null,
-              splitSessionId:
-                mapped.get(workspace.splitSessionId ?? "") ?? null,
-              bottomOpen: workspace.bottomOpen ?? true,
-              bottomHeight: workspace.bottomHeight ?? 260,
-            },
-          }),
-        );
+        await restoreWorkspace(workspace);
       })
-      .catch((reason) => setError(`工作区恢复失败：${errorMessage(reason)}`))
-      .finally(() => {
-        workspacePersistenceReady.current = true;
+      .catch((reason) => {
+        workspacePersistence.current = "failed";
+        setError(
+          "工作区恢复失败，本次启动将保留上次的工作区：" + errorMessage(reason),
+        );
       });
-  }, [loading, connections, connect, setError]);
+  }, [loading, restoreWorkspace, setError]);
   workspaceSnapshotRef.current = () => {
     const state = useAppStore.getState();
     return createWorkspaceSnapshot(
@@ -450,6 +544,7 @@ export default function App() {
       state.activeSessionId,
       workspaceRuntime.cwdBySession,
       {
+        activePanel: state.activePanel,
         terminalLayout: workspaceRuntime.terminalLayout,
         bottomOpen: workspaceRuntime.bottomOpen,
         bottomHeight: workspaceRuntime.bottomHeight,
@@ -458,42 +553,59 @@ export default function App() {
         connectionWidth,
         monitorWidth,
       },
+      workspaceRuntime.remoteFileBrowserBySession,
     );
   };
+  // Queue all saves, including shutdown and update, behind any in-flight autosave.
+  const pendingSave = useRef(Promise.resolve());
+  const persistWorkspace = useCallback(() => {
+    const snapshot = workspaceSnapshotRef.current();
+    const phase = workspacePersistence.current;
+    if (
+      phase === "loading" ||
+      phase === "failed" ||
+      (phase === "preserve" && !snapshot.sessions.length)
+    ) {
+      return Promise.resolve();
+    }
+    const save = pendingSave.current.then(async () => {
+      lastSavedWorkspace.current = await saveWorkspaceIfChanged(
+        snapshot,
+        lastSavedWorkspace.current,
+        (value) => api.saveWorkspace(value),
+      );
+      workspacePersistence.current = "ready";
+    });
+    pendingSave.current = save.catch(() => undefined);
+    return save;
+  }, []);
+  const saveForUpdate = useCallback(async () => {
+    if (workspacePersistence.current === "loading")
+      throw new Error("工作区正在恢复，请稍后更新");
+    if (workspacePersistence.current === "failed")
+      throw new Error("工作区读取失败，请重新启动后再更新");
+    await persistWorkspace();
+  }, [persistWorkspace]);
   useEffect(() => {
     if (!api.isDesktop()) return;
     let cancelled = false;
-    let timer: number;
     const persist = async () => {
-      if (workspacePersistenceReady.current) {
-        try {
-          lastSavedWorkspace.current = await saveWorkspaceIfChanged(
-            workspaceSnapshotRef.current(),
-            lastSavedWorkspace.current,
-            (snapshot) => api.saveWorkspace(snapshot),
-          );
-        } catch (reason) {
-          console.error("工作区自动保存失败", reason);
-        }
+      try {
+        await persistWorkspace();
+      } catch (reason) {
+        console.error("工作区自动保存失败", reason);
       }
-      if (!cancelled) timer = window.setTimeout(persist, 2_000);
+      if (!cancelled) timer = window.setTimeout(persist, 2000);
     };
-    timer = window.setTimeout(persist, 2_000);
+    let timer = window.setTimeout(persist, 2000);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [persistWorkspace]);
   useEffect(
-    () =>
-      registerWindowCloseProtection(
-        () =>
-          workspacePersistenceReady.current
-            ? api.saveWorkspace(workspaceSnapshotRef.current())
-            : Promise.resolve(),
-        setError,
-      ),
-    [setError],
+    () => registerWindowCloseProtection(persistWorkspace, setError),
+    [persistWorkspace, setError],
   );
   if (loading)
     return (
@@ -583,7 +695,7 @@ export default function App() {
         <div className="brand" data-tauri-drag-region>
           <img src="/app-mark.svg" alt="" data-tauri-drag-region />
           <strong data-tauri-drag-region>CNshell</strong>
-          <span data-tauri-drag-region>Secure Remote Workspace</span>
+          <span data-tauri-drag-region>安全远程工作台</span>
         </div>
         <nav>
           <IconButton
@@ -619,6 +731,34 @@ export default function App() {
                 role="menu"
                 aria-label="工作区布局预设"
               >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setLayoutMenuOpen(false);
+                    setLibraryOpen(true);
+                  }}
+                >
+                  <FolderOpen size={15} />
+                  <span>
+                    <strong>工作区管理</strong>
+                    <small>命名保存与历史版本</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setLayoutMenuOpen(false);
+                    setCenterOpen(true);
+                  }}
+                >
+                  <Activity size={15} />
+                  <span>
+                    <strong>监控中心</strong>
+                    <small>多主机趋势与系统服务</small>
+                  </span>
+                </button>
                 <button
                   type="button"
                   role="menuitemradio"
@@ -663,6 +803,7 @@ export default function App() {
             label="自动化中心"
             active={automationOpen}
             onClick={() => {
+              if (!canLeaveSettings()) return;
               setHelpOpen(false);
               setSettingsOpen(false);
               setAutomationOpen(true);
@@ -672,6 +813,7 @@ export default function App() {
             icon={HelpCircle}
             label="使用帮助"
             onClick={() => {
+              if (!canLeaveSettings()) return;
               setAutomationOpen(false);
               setSettingsOpen(false);
               setHelpOpen(true);
@@ -715,7 +857,7 @@ export default function App() {
       <div className="app-body">
         {connectionsOpen && (
           <>
-            <ConnectionSidebar connect={connect} />
+            <ConnectionSidebar connect={connectFromLibrary} />
             <div
               className="panel-resizer vertical connections-resizer"
               role="separator"
@@ -744,7 +886,7 @@ export default function App() {
         )}{" "}
         {monitorOpen && (
           <>
-            <MonitorSidebar />
+            <MonitorSidebar suspended={centerOpen} />
             <div
               className="panel-resizer vertical monitor-resizer"
               role="separator"
@@ -786,8 +928,18 @@ export default function App() {
         </div>
       )}
       {error && <ErrorToast message={error} onClose={() => setError(null)} />}
-      <McpApprovalCenter onError={(message) => setError(message)} />
-      <ConnectionEditor onConnect={connect} />
+      <Suspense fallback={null}>
+        {libraryOpen && (
+          <WorkspaceLibrary
+            onClose={() => setLibraryOpen(false)}
+            capture={() => workspaceSnapshotRef.current()}
+            restore={openNamed}
+          />
+        )}
+        {centerOpen && <MonitorCenter onClose={() => setCenterOpen(false)} />}
+      </Suspense>
+      <McpApprovalCenter onError={setError} />
+      <ConnectionEditor onConnect={connectFromLibrary} />
       <RemoteEditorHost />
       <Suspense fallback={null}>
         <AutomationCenter
@@ -796,7 +948,7 @@ export default function App() {
           onClose={() => setAutomationOpen(false)}
           onError={(message) => setError(message)}
         />
-        <SettingsModal />
+        <SettingsModal saveForUpdate={saveForUpdate} />
         <HelpModal />
       </Suspense>
       {hostPrompt && (
@@ -845,6 +997,11 @@ export default function App() {
     </div>
   );
 }
+
+const WorkspaceLibrary = lazy(
+  () => import("./features/terminal/WorkspaceLibrary"),
+);
+const MonitorCenter = lazy(() => import("./features/monitor/MonitorCenter"));
 
 type RestorableWorkspaceSnapshot = Partial<WorkspaceSnapshot> & {
   connectionIds?: string[];

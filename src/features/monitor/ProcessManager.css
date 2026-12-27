@@ -3,7 +3,7 @@
 }
 
 .process-search input {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .process-table {
@@ -50,9 +50,18 @@
   justify-content: flex-start;
   border: 0;
   background: transparent;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .process-signal-menu button:hover {
   background: var(--surface-3);
+}
+
+.process-pages {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 8px;
+  gap: 12px;
+  font-size: 12px;
 }

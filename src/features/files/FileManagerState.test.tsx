@@ -12,6 +12,11 @@ vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: nativeDrop.onDragDropEvent }),
 }));
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(async () => "/local/notes.txt"),
+  save: vi.fn(),
+}));
+
 const session = (id: string): TerminalSession => ({
   id,
   connectionId: `connection-${id}`,
@@ -68,6 +73,20 @@ describe("FileManager navigation state", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("does not enqueue an upload when the file conflict prompt is cancelled", async () => {
+    vi.spyOn(api, "isDesktop").mockReturnValue(true);
+    vi.spyOn(api, "joinRemotePath").mockResolvedValue("/notes.txt");
+    const ask = vi.spyOn(window, "prompt").mockReturnValue(null);
+    const enqueue = vi
+      .spyOn(api, "enqueueTransfer")
+      .mockRejectedValue(new Error("unexpected upload"));
+    render(<FileManager session={session("one")} />);
+    await screen.findByRole("row", { name: /notes.txt/ });
+    await userEvent.click(screen.getByRole("button", { name: "上传文件" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it("restores the current path and expanded folders after the panel remounts", async () => {
@@ -253,13 +272,14 @@ describe("FileManager navigation state", () => {
   it("lets users enlarge the file area text and remembers the choice", async () => {
     const user = userEvent.setup();
     const first = render(<FileManager session={session("one")} />);
-    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("自11px");
+    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("自13px");
+    await user.click(screen.getByLabelText("调整文件区字号"));
     await user.click(screen.getByRole("button", { name: "增大文件区字号" }));
-    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("12px");
-    expect(localStorage.getItem("cnshell-files-font-size")).toBe("12");
+    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("14px");
+    expect(localStorage.getItem("cnshell-files-font-size")).toBe("14");
     first.unmount();
     render(<FileManager session={session("one")} />);
-    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("12px");
+    expect(screen.getByTitle("文件区当前字号")).toHaveTextContent("14px");
   });
 
   it("resizes file columns from the keyboard and remembers their widths", async () => {
@@ -374,5 +394,25 @@ describe("FileManager navigation state", () => {
     expect(
       listFiles.mock.calls.filter(([, target]) => target === "/"),
     ).toHaveLength(1);
+  });
+
+  it("does not restore an old listing when a mutation completes after navigation", async () => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    vi.spyOn(window, "prompt").mockReturnValue("foo");
+    vi.spyOn(api, "joinRemotePath").mockResolvedValue("/foo");
+    vi.spyOn(api, "createDirectory").mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<FileManager session={session("one")} />);
+    await screen.findByRole("row", { name: /notes.txt/ });
+    await user.click(screen.getByRole("button", { name: "新建文件夹" }));
+    await user.click(await screen.findByRole("button", { name: "home" }));
+    await screen.findByRole("row", { name: /ubuntu/ });
+    await act(async () => finish());
+    expect(screen.getByRole("row", { name: /ubuntu/ })).toBeVisible();
+    expect(screen.queryByRole("row", { name: /notes.txt/ })).toBeNull();
   });
 });

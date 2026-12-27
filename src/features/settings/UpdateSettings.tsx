@@ -7,6 +7,9 @@ import {
 } from "@tauri-apps/plugin-updater";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
+import { editorHasPendingWork } from "../../lib/editor-lifecycle";
+import { settingsHavePendingWork } from "../../lib/settings-lifecycle";
+import { hasActiveTransfers } from "../../lib/transfer-sync";
 import { latestReleaseUrl } from "./feedback-links";
 
 type UpdateState =
@@ -26,22 +29,35 @@ type UpdateState =
 const candidateChannelMessage =
   "当前开发构建未配置更新通道。GitHub 发布包支持签名的一键更新。";
 
+function pendingWork() {
+  if (hasActiveTransfers())
+    return "还有未完成的传输任务，请完成或取消传输后再更新。";
+  if (editorHasPendingWork()) return "远程文件有未保存的修改，请保存后再更新。";
+  if (settingsHavePendingWork())
+    return "设置尚未保存，请先保存或放弃修改后再更新。";
+}
+
 export function UpdateSettings({
   onError,
+  saveForUpdate,
 }: {
   onError: (message: string) => void;
+  saveForUpdate?: () => Promise<void>;
 }) {
   const [state, setState] = useState<UpdateState>({
     status: "idle",
     message: "点击“检查更新”获取最新版本。",
   });
   const updateRef = useRef<Update | null>(null);
-  useEffect(
-    () => () => {
-      void updateRef.current?.close();
-    },
-    [],
-  );
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void updateRef.current?.close().catch(() => undefined);
+      updateRef.current = null;
+    };
+  }, []);
 
   const checkNow = async () => {
     if (!api.isDesktop()) {
@@ -56,6 +72,10 @@ export function UpdateSettings({
       await updateRef.current?.close();
       updateRef.current = null;
       const update = await check({ timeout: 15_000 });
+      if (!mounted.current) {
+        await update?.close();
+        return;
+      }
       if (!update) {
         setState({ status: "current", message: "当前已是最新版本。" });
         return;
@@ -83,9 +103,15 @@ export function UpdateSettings({
   };
 
   const install = async (update: Update) => {
+    const pending = pendingWork();
+    if (pending) {
+      setState({ status: "available", update, message: pending });
+      onError(pending);
+      return;
+    }
     if (
       !confirm(
-        `下载并安装 CNshell ${update.version}？安装完成后请重新启动应用。`,
+        `下载并安装 CNshell ${update.version}？安装时应用可能自动退出，请先保存工作。`,
       )
     )
       return;
@@ -99,7 +125,7 @@ export function UpdateSettings({
       total,
     });
     try {
-      await update.downloadAndInstall(
+      await update.download(
         (event: DownloadEvent) => {
           if (event.event === "Started")
             total = event.data.contentLength ?? null;
@@ -114,12 +140,24 @@ export function UpdateSettings({
         },
         { timeout: 120_000 },
       );
+      if (updateRef.current !== update) return;
+      const blocked = pendingWork();
+      if (blocked) throw new Error(blocked);
+      await saveForUpdate?.();
+      if (updateRef.current !== update) return;
+      const changed = pendingWork();
+      if (changed) throw new Error(changed);
+      await update.install();
       updateRef.current = null;
+      await update.close().catch(() => undefined);
       setState({
         status: "current",
         message: "更新已安装。请退出并重新启动 CNshell。",
       });
     } catch (reason) {
+      if (updateRef.current !== update) return;
+      updateRef.current = null;
+      await update.close().catch(() => undefined);
       const message = `更新安装失败，当前版本保持可用：${errorMessage(reason)}`;
       setState({ status: "error", message });
       onError(message);

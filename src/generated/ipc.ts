@@ -865,6 +865,7 @@ export interface RemoteFile {
 export interface TransferTask {
   id: string;
   sessionId: string;
+  connectionId?: string | null;
   direction: string;
   source: string;
   destination: string;
@@ -953,6 +954,11 @@ export interface NetworkInfo {
   txTotalBytes: number;
 }
 
+export interface CoreUsage {
+  name: string;
+  percent: number;
+}
+
 export interface MonitorSnapshot {
   sessionId: string;
   timestamp: number;
@@ -966,6 +972,10 @@ export interface MonitorSnapshot {
   swapUsedBytes: number;
   swapTotalBytes: number;
   latencyMs: number | null;
+  collectionMs: number;
+  cores: CoreUsage[];
+  diskReadBps: number | null;
+  diskWriteBps: number | null;
   processes: ProcessInfo[];
   disks: DiskInfo[];
   networks: NetworkInfo[];

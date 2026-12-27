@@ -42,6 +42,7 @@ struct LogState {
 pub struct SessionLogManager {
     directory: PathBuf,
     states: Arc<Mutex<HashMap<String, LogState>>>,
+    maintenance: Arc<Mutex<()>>,
 }
 
 impl SessionLogManager {
@@ -50,6 +51,7 @@ impl SessionLogManager {
         Ok(Self {
             directory,
             states: Arc::new(Mutex::new(HashMap::new())),
+            maintenance: Default::default(),
         })
     }
 
@@ -62,6 +64,7 @@ impl SessionLogManager {
         retention_days: u64,
         max_total_bytes: u64,
     ) -> AppResult<SessionLogStatus> {
+        let _guard = self.maintenance.lock();
         if self
             .states
             .lock()
@@ -83,7 +86,7 @@ impl SessionLogManager {
                 "日志总容量上限必须在 10 MB 到 20 GB 之间".into(),
             ));
         }
-        self.cleanup(retention_days, max_total_bytes)?;
+        self.inspect(retention_days, max_total_bytes, None, true)?;
         let started_at = chrono::Utc::now();
         let safe_name = safe_file_name(connection_name);
         let extension = if format == "jsonl" { "jsonl" } else { "log" };
@@ -229,7 +232,30 @@ impl SessionLogManager {
         Ok(())
     }
 
-    fn cleanup(&self, retention_days: u64, max_total_bytes: u64) -> AppResult<()> {
+    pub fn forget(&self, id: &str) {
+        self.states.lock().remove(id);
+    }
+
+    // Serialize log creation with inspection, so a new writer is never a cleanup candidate.
+    pub fn storage(&self, days: u64, mb: u64, apply: Option<String>) -> AppResult<LogUsage> {
+        if !(1..=3650).contains(&days) || !(10..=20480).contains(&mb) {
+            return Err(AppError::Validation(
+                "保留 1–3650 天，容量 10–20480 MiB".into(),
+            ));
+        }
+        let _guard = self.maintenance.lock();
+        self.inspect(days, mb * 1024 * 1024, apply.as_deref(), false)
+    }
+
+    fn inspect(
+        &self,
+        retention_days: u64,
+        max_total_bytes: u64,
+        expected: Option<&str>,
+        automatic: bool,
+    ) -> AppResult<LogUsage> {
+        use sha2::{Digest, Sha256};
+        let mut usage = LogUsage::default();
         let now = SystemTime::now();
         let retention = Duration::from_secs(retention_days.saturating_mul(86_400));
         let active_paths: Vec<PathBuf> = self
@@ -249,29 +275,93 @@ impl SessionLogManager {
         for entry in fs::read_dir(&self.directory)? {
             let entry = entry?;
             let path = entry.path();
-            if !path.is_file() || active_paths.contains(&path) {
+            if !entry.file_type()?.is_file() || !managed_log(&path) {
                 continue;
             }
             let metadata = entry.metadata()?;
-            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if now.duration_since(modified).unwrap_or_default() > retention {
-                let _ = fs::remove_file(path);
+            usage.count += 1;
+            usage.bytes += metadata.len();
+            if active_paths.contains(&path) {
+                usage.active += 1;
                 continue;
             }
-            files.push((path, modified, metadata.len()));
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            files.push((modified, path, metadata.len()));
         }
-        files.sort_by_key(|(_, modified, _)| *modified);
-        let mut total = files.iter().map(|(_, _, size)| *size).sum::<u64>();
-        for (path, _, size) in files {
-            if total <= max_total_bytes {
+        files.sort();
+        let mut remaining = files.iter().map(|(_, _, size)| *size).sum::<u64>();
+        let mut digest = Sha256::new();
+        let mut candidates = Vec::new();
+        for (modified, path, size) in files {
+            if now.duration_since(modified).unwrap_or_default() <= retention
+                && remaining <= max_total_bytes
+            {
                 break;
             }
-            if fs::remove_file(path).is_ok() {
-                total = total.saturating_sub(size);
+            remaining = remaining.saturating_sub(size);
+            digest.update(format!("{path:?}/{modified:?}/{size}"));
+            usage.removable += size;
+            usage.files += 1;
+            candidates.push((modified, path, size));
+        }
+        usage.plan = format!("{:x}", digest.finalize());
+        if expected.is_some_and(|plan| plan != usage.plan) {
+            return Err(AppError::Storage("清理范围已变化，请重新预览".into()));
+        }
+        if expected.is_some() || automatic {
+            for (modified, path, size) in candidates {
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    usage.skipped += 1;
+                    continue;
+                };
+                if !meta.is_file()
+                    || meta.len() != size
+                    || meta.modified().ok() != Some(modified)
+                    || fs::remove_file(path).is_err()
+                {
+                    usage.skipped += 1;
+                } else {
+                    usage.freed += size;
+                }
             }
         }
-        Ok(())
+        Ok(usage)
     }
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct LogUsage {
+    count: u64,
+    bytes: u64,
+    active: u64,
+    files: u64,
+    removable: u64,
+    plan: String,
+    freed: u64,
+    skipped: u64,
+}
+fn managed_log(path: &Path) -> bool {
+    if !matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("log" | "jsonl")
+    ) {
+        return false;
+    }
+    let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let mut parts = name.splitn(4, '-');
+    for n in [8, 6, 9] {
+        if !parts
+            .next()
+            .is_some_and(|s| s.len() == n && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+    }
+    parts.next().is_some_and(|s| s.contains('-'))
 }
 
 impl LogWriter {
@@ -421,6 +511,44 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[test]
+    fn storage_keeps_active_and_unmanaged_files() {
+        let dir = tempdir().unwrap();
+        let logs = SessionLogManager::new(dir.path().into()).unwrap();
+        let keep = dir.path().join("notes.log");
+        fs::write(&keep, "untouched").unwrap();
+        let old = dir
+            .path()
+            .join("20260120-120000-000000000-ssh-12345678.log");
+        File::create(&old)
+            .unwrap()
+            .set_len(12 * 1024 * 1024)
+            .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            &old,
+            dir.path()
+                .join("20260120-120000-000000000-link-12345678.log"),
+        )
+        .unwrap();
+        let active = logs
+            .start("session-id", "test", "text", false, 30, 500 * 1024 * 1024)
+            .unwrap()
+            .path
+            .unwrap();
+        let preview = logs.storage(30, 10, None).unwrap();
+        assert_eq!((preview.count, preview.active, preview.files), (2, 1, 1));
+        assert!(logs.storage(30, 10, Some("stale".into())).is_err());
+        assert!(old.exists());
+        let result = logs.storage(30, 10, Some(preview.plan)).unwrap();
+        assert_eq!(result.freed, 12 * 1024 * 1024);
+        assert!(!old.exists());
+        assert!(keep.exists());
+        assert!(Path::new(&active).exists());
+        logs.stop("session-id").unwrap();
+        logs.forget("session-id");
+        assert!(logs.status("session-id").path.is_none());
+    }
     #[test]
     fn text_log_survives_chunked_lines_and_has_timestamps() {
         let temp = tempdir().unwrap();

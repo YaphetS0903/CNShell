@@ -2,7 +2,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   ChevronRight,
   CircleOff,
-  Clock3,
+  ListFilter,
   Copy,
   Download,
   Edit3,
@@ -16,7 +16,7 @@ import {
   Search,
   Server,
   Share,
-  ShieldAlert,
+  ShieldCheck,
   Star,
   Stethoscope,
   TerminalSquare,
@@ -53,6 +53,11 @@ export function ConnectionSidebar({
         setError: state.setError,
       })),
     );
+  const activeConnectionId = useAppStore(
+    (state) =>
+      state.sessions.find((item) => item.id === state.activeSessionId)
+        ?.connectionId,
+  );
   const [query, setQuery] = useState("");
   const [menuId, setMenuId] = useState<string | null>(null);
   const [tunnelConnection, setTunnelConnection] =
@@ -61,9 +66,15 @@ export function ConnectionSidebar({
     useState<ConnectionProfile | null>(null);
   const importer = useConnectionImport(refreshConnections, setError, true);
   const [folders, setFolders] = useState<FolderModel[]>([]);
-  const [expandedFolders, setExpandedFolders] = useState(
-    () => new Set<string>(),
+  const [collapsedFolders, setCollapsedFolders] = useState(
+    () => new Set(readStoredIds("cnshell-collapsed-folders")),
   );
+  useEffect(() => {
+    localStorage.setItem(
+      "cnshell-collapsed-folders",
+      JSON.stringify([...collapsedFolders]),
+    );
+  }, [collapsedFolders]);
   const [deleted, setDeleted] = useState<ConnectionProfile[]>([]);
   const [connectionOrder, setConnectionOrder] = useState<string[]>(() =>
     readStoredIds("cnshell-connection-order"),
@@ -99,13 +110,17 @@ export function ConnectionSidebar({
   useEffect(() => {
     if (folderFilter === "trash") void loadDeleted();
   }, [folderFilter, loadDeleted, connections]);
+  const order = useMemo(
+    () => new Map(connectionOrder.map((id, i) => [id, i])),
+    [connectionOrder],
+  );
   const filtered = useMemo(
     () =>
       (folderFilter === "trash" ? deleted : connections)
         .filter((item) =>
           `${item.name} ${item.host} ${item.tags.join(" ")}`
             .toLowerCase()
-            .includes(query.toLowerCase()),
+            .includes(query.trim().toLowerCase()),
         )
         .filter(
           (item) =>
@@ -130,8 +145,8 @@ export function ConnectionSidebar({
             return (b.lastConnectedAt ?? "").localeCompare(
               a.lastConnectedAt ?? "",
             );
-          const aIndex = connectionOrder.indexOf(a.id),
-            bIndex = connectionOrder.indexOf(b.id);
+          const aIndex = order.get(a.id) ?? -1,
+            bIndex = order.get(b.id) ?? -1;
           if (aIndex >= 0 || bIndex >= 0)
             return (
               (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) -
@@ -145,7 +160,7 @@ export function ConnectionSidebar({
       query,
       folderFilter,
       protocolFilter,
-      connectionOrder,
+      order,
       favoriteIds,
     ],
   );
@@ -161,6 +176,22 @@ export function ConnectionSidebar({
       JSON.stringify([...favoriteIds]),
     );
   }, [favoriteIds]);
+  useEffect(() => {
+    if (!menuId) return;
+    const clickAway = (event: PointerEvent) => {
+      if (!(event.target as Element)?.closest(".connection-row.is-menu-open"))
+        setMenuId(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuId(null);
+    };
+    document.addEventListener("pointerdown", clickAway);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", clickAway);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuId]);
   const renameFolder = async (folder: FolderModel) => {
     const name = prompt("重命名文件夹", folder.name);
     if (!name) return;
@@ -205,10 +236,11 @@ export function ConnectionSidebar({
     event.stopPropagation();
     const sourceId = event.dataTransfer.getData("text/cnshell-connection");
     if (!sourceId || sourceId === targetId) return;
-    setConnectionOrder(() => {
-      const order = connections
-        .map((item) => item.id)
-        .filter((id) => id !== sourceId);
+    setConnectionOrder((previous) => {
+      const ids = new Set(connections.map((item) => item.id));
+      const order = [...previous.filter((id) => ids.delete(id)), ...ids].filter(
+        (id) => id !== sourceId,
+      );
       const targetIndex = order.indexOf(targetId);
       order.splice(targetIndex < 0 ? order.length : targetIndex, 0, sourceId);
       return order;
@@ -326,7 +358,7 @@ export function ConnectionSidebar({
   const openConnection = (item: ConnectionProfile) =>
     needsLocalKey(item) ? openConnectionEditor(item) : connect(item);
   const toggleFolder = (id: string) =>
-    setExpandedFolders((current) => {
+    setCollapsedFolders((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -339,11 +371,205 @@ export function ConnectionSidebar({
       else next.add(id);
       return next;
     });
+  const grouped =
+    folderFilter === "all" && !query.trim() && protocolFilter === "all";
+  const { groups, expanded, counts } = useMemo(() => {
+    const groups = new Map<string | null, ConnectionProfile[]>();
+    const ids = new Set(folders.map((item) => item.id));
+    for (const entry of filtered) {
+      const key =
+        entry.folderId && ids.has(entry.folderId) ? entry.folderId : null;
+      const entries = groups.get(key);
+      if (entries) entries.push(entry);
+      else groups.set(key, [entry]);
+    }
+    return {
+      groups,
+      expanded: new Set([...ids].filter((id) => !collapsedFolders.has(id))),
+      counts: new Map(
+        folders.map(({ id }) => [id, groups.get(id)?.length ?? 0]),
+      ),
+    };
+  }, [folders, filtered, collapsedFolders]);
+  const renderConnection = (connection: ConnectionProfile) => (
+    <div
+      className={`connection-row${menuId === connection.id ? " is-menu-open" : ""}`}
+      aria-current={
+        activeConnectionId === connection.id && folderFilter !== "trash"
+          ? "true"
+          : undefined
+      }
+      key={connection.id}
+      role="listitem"
+      draggable={folderFilter !== "trash"}
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/cnshell-connection", connection.id);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(event) => {
+        if (folderFilter !== "trash") event.preventDefault();
+      }}
+      onDrop={(event) => reorderConnection(event, connection.id)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuId(connection.id);
+      }}
+    >
+      <button
+        className="connection-main"
+        aria-disabled={folderFilter === "trash"}
+        title={connection.name}
+        onClick={(event) => {
+          if (event.detail < 2 && folderFilter !== "trash")
+            void openConnection(connection);
+        }}
+      >
+        <span className={`protocol-icon ${connection.protocol}`}>
+          {connection.protocol === "ssh" ? (
+            <Server size={17} />
+          ) : connection.protocol === "rdp" ? (
+            <Monitor size={17} />
+          ) : connection.protocol === "serial" ? (
+            <Usb size={17} />
+          ) : (
+            <TerminalSquare size={17} />
+          )}
+        </span>
+        <span className="connection-copy">
+          <strong>{connection.name}</strong>
+          <small>
+            {needsLocalKey(connection)
+              ? "点击补选本机私钥或证书"
+              : connection.protocol === "local"
+                ? `${connection.username} · 本机默认 Shell`
+                : connection.protocol === "telnet"
+                  ? `${connection.host}:${connection.port} · 未加密`
+                  : connection.protocol === "serial"
+                    ? `${connection.host} · ${connection.port} baud`
+                    : `${connection.username}@${connection.host}:${connection.port}`}
+          </small>
+          {folderFilter === "trash" && (
+            <small className="deleted-at">
+              删除于 {new Date(connection.updatedAt).toLocaleString()}
+            </small>
+          )}
+        </span>
+      </button>
+      {folderFilter === "trash" ? (
+        <IconButton
+          icon={RotateCcw}
+          label={`恢复 ${connection.name}`}
+          className="connection-inline-action"
+          onClick={() => void restore(connection)}
+        />
+      ) : (
+        <IconButton
+          icon={Star}
+          label={
+            favoriteIds.has(connection.id)
+              ? `取消收藏 ${connection.name}`
+              : `收藏 ${connection.name}`
+          }
+          active={favoriteIds.has(connection.id)}
+          className="connection-inline-action favorite-action"
+          onClick={() => toggleFavorite(connection.id)}
+        />
+      )}
+      <IconButton
+        icon={MoreHorizontal}
+        label={`${connection.name}操作`}
+        aria-expanded={menuId === connection.id}
+        className="connection-more"
+        onClick={() =>
+          setMenuId(menuId === connection.id ? null : connection.id)
+        }
+      />
+      {menuId === connection.id && (
+        <div
+          className="context-menu"
+          ref={(menu) => {
+            if (!menu) return;
+            const container = menu.closest(".connection-list");
+            if (!container) return;
+            const bounds = container.getBoundingClientRect();
+            const rect = menu.getBoundingClientRect();
+            if (rect.bottom > bounds.bottom)
+              container.scrollTop +=
+                ((rect.bottom - bounds.bottom) * container.clientHeight) /
+                  bounds.height +
+                4;
+          }}
+        >
+          {folderFilter === "trash" ? (
+            <button onClick={() => void purge(connection)} className="danger">
+              <Trash2 size={14} />
+              永久删除
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  openConnectionEditor(connection);
+                  setMenuId(null);
+                }}
+              >
+                <Edit3 size={14} />
+                编辑
+              </button>
+              <button onClick={() => void duplicate(connection)}>
+                <Copy size={14} />
+                复制连接
+              </button>
+              <button onClick={() => void move(connection)}>
+                <FolderInput size={14} />
+                移动到文件夹
+              </button>
+              <button onClick={() => void exportOne(connection)}>
+                <Share size={14} />
+                安全导出
+              </button>
+              {connection.protocol === "ssh" && (
+                <>
+                  <button
+                    onClick={() => {
+                      setDiagnosticConnection(connection);
+                      setMenuId(null);
+                    }}
+                  >
+                    <Stethoscope size={14} />
+                    连接诊断
+                  </button>
+                  <button
+                    onClick={() => {
+                      setTunnelConnection(connection);
+                      setMenuId(null);
+                    }}
+                  >
+                    <Network size={14} />
+                    端口转发
+                  </button>
+                </>
+              )}
+              <button onClick={() => remove(connection)} className="danger">
+                <Trash2 size={14} />
+                删除
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const renderGroup = (id: string | null) => {
+    const entries = groups.get(id);
+    return entries?.length ? (
+      <div role="list">{entries.map(renderConnection)}</div>
+    ) : null;
+  };
   return (
     <aside className="connections-sidebar">
       <div className="sidebar-title">
         <div>
-          <span className="eyebrow">工作区</span>
           <h1>连接</h1>
         </div>
         <div className="sidebar-actions">
@@ -365,262 +591,143 @@ export function ConnectionSidebar({
           {importer.status}
         </p>
       )}
-      <label className="search-box">
-        <Search size={15} />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索主机、标签…"
-          aria-label="搜索连接"
-        />
-      </label>
-      <div className="folder-toolbar">
+      <div className="library-search">
+        <label className="search-box">
+          <Search size={16} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索主机、标签…"
+            aria-label="搜索连接"
+          />
+        </label>
+        <label
+          className={`protocol-filter${protocolFilter === "all" ? "" : " selected"}`}
+          title="按协议筛选"
+        >
+          <ListFilter size={16} />
+          {protocolFilter !== "all" && (
+            <span>
+              {protocolFilter === "local"
+                ? "本地"
+                : protocolFilter.toUpperCase()}
+            </span>
+          )}
+          <select
+            aria-label="协议筛选"
+            value={protocolFilter}
+            onChange={(event) =>
+              setProtocolFilter(event.target.value as typeof protocolFilter)
+            }
+          >
+            <option value="all">全部</option>
+            <option value="ssh">SSH</option>
+            <option value="rdp">RDP</option>
+            <option value="local">本地 Shell</option>
+            <option value="telnet">Telnet</option>
+            <option value="serial">Serial</option>
+          </select>
+        </label>
+      </div>
+      <div className="library-tabs" role="group" aria-label="连接视图">
         <button
-          className={folderFilter === "all" ? "active" : ""}
+          aria-pressed={folderFilter === "all"}
+          aria-label={`所有连接 ${connections.length}`}
           onClick={() => setFolderFilter("all")}
         >
-          <Folder size={14} />
-          所有连接<span>{connections.length}</span>
+          全部
         </button>
         <button
-          className={folderFilter === "favorites" ? "active" : ""}
+          aria-pressed={folderFilter === "favorites"}
           onClick={() => setFolderFilter("favorites")}
         >
-          <Star size={14} />
-          收藏<span>{favoriteIds.size || ""}</span>
+          收藏
         </button>
         <button
-          className={folderFilter === "recent" ? "active" : ""}
+          aria-pressed={folderFilter === "recent"}
+          aria-label="最近连接"
           onClick={() => setFolderFilter("recent")}
         >
-          <Clock3 size={14} />
-          最近连接
-        </button>
-        <select
-          aria-label="协议筛选"
-          value={protocolFilter}
-          onChange={(event) =>
-            setProtocolFilter(event.target.value as typeof protocolFilter)
-          }
-        >
-          <option value="all">全部</option>
-          <option value="ssh">SSH</option>
-          <option value="rdp">RDP</option>
-          <option value="local">本地 Shell</option>
-          <option value="telnet">Telnet</option>
-          <option value="serial">Serial</option>
-        </select>
-      </div>
-      <div className="folder-list">
-        <button
-          className={folderFilter === "ungrouped" ? "active" : ""}
-          onClick={() => setFolderFilter("ungrouped")}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => void dropConnection(event, null)}
-        >
-          <Folder size={13} />
-          未分组
-        </button>
-        <ConnectionFolderTree
-          folders={folders}
-          activeId={folderFilter}
-          expanded={expandedFolders}
-          counts={
-            new Map(
-              folders.map((folder) => [
-                folder.id,
-                connections.filter((item) => item.folderId === folder.id)
-                  .length,
-              ]),
-            )
-          }
-          onSelect={setFolderFilter}
-          onToggle={toggleFolder}
-          onRename={(folder) => void renameFolder(folder)}
-          onDelete={(folder) => void deleteFolder(folder)}
-          onDropConnection={(event, id) => void dropConnection(event, id)}
-        />
-        <button
-          className={folderFilter === "trash" ? "active" : ""}
-          onClick={() => setFolderFilter("trash")}
-        >
-          <Trash2 size={13} />
-          已删除项目<span>{deleted.length || ""}</span>
+          最近
         </button>
       </div>
-      <div className="connection-list" role="list">
-        {filtered.map((connection) => (
-          <div
-            className="connection-row"
-            key={connection.id}
-            role="listitem"
-            draggable={folderFilter !== "trash"}
-            onDragStart={(event) => {
-              event.dataTransfer.setData(
-                "text/cnshell-connection",
-                connection.id,
-              );
-              event.dataTransfer.effectAllowed = "move";
-            }}
-            onDragOver={(event) => {
-              if (folderFilter !== "trash") event.preventDefault();
-            }}
-            onDrop={(event) => reorderConnection(event, connection.id)}
-            onDoubleClick={() =>
-              folderFilter !== "trash" && openConnection(connection)
-            }
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setMenuId(connection.id);
-            }}
-          >
+      <div className="connection-list" key={folderFilter}>
+        {grouped ? (
+          <>
+            <ConnectionFolderTree
+              folders={folders}
+              activeId={folderFilter}
+              expanded={expanded}
+              counts={counts}
+              renderConnections={renderGroup}
+              onSelect={setFolderFilter}
+              onToggle={toggleFolder}
+              onRename={(folder) => void renameFolder(folder)}
+              onDelete={(folder) => void deleteFolder(folder)}
+              onDropConnection={(event, id) => void dropConnection(event, id)}
+            />
             <button
-              className="connection-main"
-              aria-disabled={folderFilter === "trash"}
-              onClick={() =>
-                folderFilter !== "trash" && openConnection(connection)
-              }
+              className="library-section"
+              aria-expanded={!collapsedFolders.has("ungrouped")}
+              onClick={() => toggleFolder("ungrouped")}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => void dropConnection(event, null)}
             >
-              <span className={`protocol-icon ${connection.protocol}`}>
-                <>
-                  {connection.protocol === "ssh" ? (
-                    <Server size={17} />
-                  ) : connection.protocol === "rdp" ? (
-                    <Monitor size={17} />
-                  ) : connection.protocol === "serial" ? (
-                    <Usb size={17} />
-                  ) : (
-                    <TerminalSquare size={17} />
-                  )}
-                </>
-              </span>
-              <span className="connection-copy">
-                <strong>{connection.name}</strong>
-                <small>
-                  {needsLocalKey(connection)
-                    ? "点击补选本机私钥或证书"
-                    : connection.protocol === "local"
-                      ? `${connection.username} · 本机默认 Shell`
-                      : connection.protocol === "telnet"
-                        ? `${connection.host}:${connection.port} · 未加密`
-                        : connection.protocol === "serial"
-                          ? `${connection.host} · ${connection.port} baud`
-                          : `${connection.username}@${connection.host}:${connection.port}`}
-                </small>
-                {folderFilter === "trash" && (
-                  <small className="deleted-at">
-                    删除于 {new Date(connection.updatedAt).toLocaleString()}
-                  </small>
-                )}
-              </span>
+              <Folder size={16} />
+              未分组<span>{groups.get(null)?.length ?? 0}</span>
               <ChevronRight size={14} />
             </button>
-            {folderFilter === "trash" ? (
-              <IconButton
-                icon={RotateCcw}
-                label={`恢复 ${connection.name}`}
-                className="connection-inline-action"
-                onClick={() => void restore(connection)}
-              />
-            ) : (
-              <IconButton
-                icon={Star}
-                label={
-                  favoriteIds.has(connection.id)
-                    ? `取消收藏 ${connection.name}`
-                    : `收藏 ${connection.name}`
-                }
-                active={favoriteIds.has(connection.id)}
-                className="connection-inline-action favorite-action"
-                onClick={() => toggleFavorite(connection.id)}
-              />
+            {!collapsedFolders.has("ungrouped") && renderGroup(null)}
+          </>
+        ) : (
+          <>
+            {!["all", "favorites", "recent"].includes(folderFilter) && (
+              <button
+                className="library-section"
+                onClick={() => setFolderFilter("all")}
+              >
+                <ChevronRight className="back" size={16} />
+                {folderFilter === "trash"
+                  ? "已删除项目"
+                  : folders.find((f) => f.id === folderFilter)?.name}
+                <span>返回全部</span>
+              </button>
             )}
-            <IconButton
-              icon={MoreHorizontal}
-              label={`${connection.name}操作`}
-              onClick={() =>
-                setMenuId(menuId === connection.id ? null : connection.id)
-              }
-            />
-            {menuId === connection.id && (
-              <div className="context-menu">
-                {folderFilter === "trash" ? (
-                  <button
-                    onClick={() => void purge(connection)}
-                    className="danger"
-                  >
-                    <Trash2 size={14} />
-                    永久删除
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => {
-                        openConnectionEditor(connection);
-                        setMenuId(null);
-                      }}
-                    >
-                      <Edit3 size={14} />
-                      编辑
-                    </button>
-                    <button onClick={() => void duplicate(connection)}>
-                      <Copy size={14} />
-                      复制连接
-                    </button>
-                    <button onClick={() => void move(connection)}>
-                      <FolderInput size={14} />
-                      移动到文件夹
-                    </button>
-                    <button onClick={() => void exportOne(connection)}>
-                      <Share size={14} />
-                      安全导出
-                    </button>
-                    {connection.protocol === "ssh" && (
-                      <>
-                        <button
-                          onClick={() => {
-                            setDiagnosticConnection(connection);
-                            setMenuId(null);
-                          }}
-                        >
-                          <Stethoscope size={14} />
-                          连接诊断
-                        </button>
-                        <button
-                          onClick={() => {
-                            setTunnelConnection(connection);
-                            setMenuId(null);
-                          }}
-                        >
-                          <Network size={14} />
-                          端口转发
-                        </button>
-                      </>
-                    )}
-                    <button
-                      onClick={() => remove(connection)}
-                      className="danger"
-                    >
-                      <Trash2 size={14} />
-                      删除
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
+            <div role="list">{filtered.map(renderConnection)}</div>
+          </>
+        )}
         {!filtered.length && (
           <div className="empty-sidebar">
             <CircleOff size={24} />
-            <span>没有匹配的连接</span>
-            <button onClick={() => openConnectionEditor()}>新建连接</button>
+            <span>
+              {folderFilter === "trash"
+                ? "没有已删除的连接"
+                : folderFilter === "favorites" && !favoriteIds.size
+                  ? "点击星标收藏连接"
+                  : "没有匹配的连接"}
+            </span>
           </div>
         )}
+        {folderFilter !== "trash" && (
+          <button
+            className="library-section trash"
+            onClick={() => {
+              setQuery("");
+              setProtocolFilter("all");
+              setFolderFilter("trash");
+            }}
+          >
+            <Trash2 size={16} />
+            已删除项目
+          </button>
+        )}
       </div>
-      <div className="security-note">
-        <ShieldAlert size={15} />
-        <span>主机指纹严格校验 · 凭据存于{platform.credentialStoreName}</span>
+      <div
+        className="security-note"
+        title={`凭据存于${platform.credentialStoreName}`}
+      >
+        <ShieldCheck size={15} />
+        <span>主机指纹严格校验</span>
       </div>
       {tunnelConnection && (
         <TunnelManager

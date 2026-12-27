@@ -1,7 +1,8 @@
 export type SuggestionKind = "history" | "snippet" | "path";
 export type CommandSuggestion = { id:string; kind:SuggestionKind; label:string; detail:string; value:string };
 
-const normalize=(value:string)=>value.toLocaleLowerCase("zh-CN");
+const normalize=(value:string)=>value.toLowerCase();
+const byLabel = new Intl.Collator("zh-CN");
 
 function scoreNormalized(needle:string,value:string):number|null {
   const haystack=normalize(value);
@@ -18,7 +19,7 @@ export function fuzzyScore(query:string,value:string):number|null {
 
 export function rankCommandSuggestions(query:string,items:CommandSuggestion[],limit=10):CommandSuggestion[] {
   const needle=normalize(query.trim());
-  return items.map((item)=>({item,score:Math.max(scoreNormalized(needle,item.label)??-1,scoreNormalized(needle,item.detail)??-1)})).filter(({score})=>score>=0).sort((a,b)=>b.score-a.score||a.item.label.localeCompare(b.item.label,"zh-CN")).slice(0,limit).map(({item})=>item);
+  return items.map((item)=>({item,score:Math.max(scoreNormalized(needle,item.label)??-1,scoreNormalized(needle,item.detail)??-1)})).filter(({score})=>score>=0).sort((a,b)=>b.score-a.score||byLabel.compare(a.item.label,b.item.label)).slice(0,limit).map(({item})=>item);
 }
 
 export function completionToken(command:string):{start:number;value:string}|null {

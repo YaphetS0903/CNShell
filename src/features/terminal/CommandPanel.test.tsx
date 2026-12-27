@@ -1,4 +1,12 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { useAppStore } from "../../store/app-store";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
@@ -18,6 +26,7 @@ const session: TerminalSession = {
 describe("CommandPanel", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    useAppStore.setState({ commandDrafts: {} });
     vi.spyOn(api, "listSnippets").mockResolvedValue([]);
     vi.spyOn(api, "listHistorySummary").mockResolvedValue([]);
     vi.spyOn(api, "addHistory").mockResolvedValue();
@@ -25,6 +34,40 @@ describe("CommandPanel", () => {
     vi.spyOn(api, "saveSnippet").mockImplementation(async (snippet) => snippet);
   });
 
+  it("isolates unsent drafts and ignores history that arrives after a tab switch", async () => {
+    let finish!: (
+      items: Awaited<ReturnType<typeof api.listHistorySummary>>,
+    ) => void;
+    vi.mocked(api.listHistorySummary).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const other: TerminalSession = {
+      ...session,
+      id: "two",
+      connectionId: "other",
+    };
+    const onError = vi.fn();
+    const view = render(<CommandPanel session={session} onError={onError} />);
+    const field = () => screen.getByRole("combobox", { name: "智能命令输入" });
+    fireEvent.change(field(), { target: { value: "echo first" } });
+    view.rerender(<CommandPanel session={other} onError={onError} />);
+    await act(async () =>
+      finish([
+        { command: "echo old", count: 1, lastUsedAt: "2026-01-01T00:00:00Z" },
+      ]),
+    );
+    expect(field()).toHaveValue("");
+    expect(screen.queryByText("echo old")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "执行" })).toBeDisabled();
+    view.rerender(<CommandPanel session={session} onError={onError} />);
+    expect(field()).toHaveValue("echo first");
+    expect(api.terminalInput).not.toHaveBeenCalled();
+    view.unmount();
+    useAppStore.getState().removeSession(session.id);
+    expect(useAppStore.getState().commandDrafts).toEqual({});
+  });
   it("collects template values and previews an injection-safe command", async () => {
     vi.spyOn(api, "listSnippets").mockResolvedValue([
       {

@@ -31,13 +31,13 @@
 }
 
 .help-shortcuts header h3 {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .help-shortcuts header p {
   margin-top: 2px;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .help-shortcuts header label {
@@ -59,7 +59,7 @@
   border: 0;
   background: transparent;
   outline: 0;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .help-shortcut-table {
@@ -74,7 +74,7 @@
   align-items: center;
   border-bottom: 1px solid var(--border-soft);
   padding: 0 9px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .help-shortcut-table > div:last-child {
@@ -84,7 +84,7 @@
 .help-shortcut-table > div:first-child {
   min-height: 27px;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .help-shortcut-table [role="cell"]:last-child {
@@ -95,7 +95,7 @@
   margin: 0;
   padding: 24px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 

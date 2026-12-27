@@ -105,3 +105,55 @@ it("imports an encrypted backup without relying on a system prompt", async () =>
   await waitFor(() => expect(modal).not.toBeInTheDocument());
   vi.restoreAllMocks();
 });
+
+it("keeps hosts grouped, highlights the active connection and finds hosts in collapsed groups", async () => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+  const user = userEvent.setup();
+  const connect = vi.fn(async () => {});
+  const profile = (await api.listConnections())[0];
+  vi.spyOn(api, "listFolders").mockResolvedValue([
+    { id: "production", parentId: null, name: "生产环境", sortOrder: 0 },
+  ]);
+  useAppStore.setState({
+    connections: [
+      {
+        ...profile,
+        id: "web",
+        name: "web-01",
+        folderId: "production",
+        tags: ["prod"],
+      },
+    ],
+    activeSessionId: "a",
+    sessions: [
+      {
+        id: "a",
+        title: "web",
+        connectionId: "web",
+        sessionType: "terminal",
+        status: "online",
+        startedAt: "",
+        lastError: null,
+      },
+    ],
+  });
+  render(<ConnectionSidebar connect={connect} />);
+  const collapse = await screen.findByRole("button", { name: "折叠 生产环境" });
+  const row = screen.getByRole("button", { name: /^web-01.*developer/ });
+  expect(row.closest('[role="listitem"]')).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await user.dblClick(row);
+  expect(connect).toHaveBeenCalledOnce();
+  await user.click(collapse);
+  expect(
+    screen.queryByRole("button", { name: /^web-01.*developer/ }),
+  ).toBeNull();
+  await user.type(screen.getByRole("textbox", { name: "搜索连接" }), "prod");
+  expect(
+    screen.getByRole("button", { name: /^web-01.*developer/ }),
+  ).toBeVisible();
+  vi.restoreAllMocks();
+});

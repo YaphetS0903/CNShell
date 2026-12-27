@@ -205,6 +205,9 @@ export type TerminalSession = Omit<
   "status" | "sessionType"
 > & {
   status: SessionStatus;
+  pinned?: boolean;
+  reconnectAt?: number;
+  reconnectAttempt?: number;
   sessionType: "terminal" | "mosh" | "rdp" | "local" | "telnet" | "serial";
 };
 export type TerminalStatus = Omit<GeneratedTerminalStatus, "status"> & {
@@ -360,10 +363,10 @@ export const defaultSettings: AppSettings = {
   showWelcomeHelp: true,
   terminal: {
     fontFamily: "system",
-    fontSize: 13,
-    lineHeight: 1.25,
+    fontSize: 15,
+    lineHeight: 1.35,
     scrollback: 10000,
-    cursorStyle: "bar",
+    cursorStyle: "block",
     cursorBlink: true,
     colorScheme: "cnshell",
   },

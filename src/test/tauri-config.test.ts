@@ -44,7 +44,9 @@ describe("Tauri updater configuration", () => {
       readFileSync(resolve("src-tauri/capabilities/default.json"), "utf8"),
     ) as { permissions: string[] };
     expect(capability.permissions).toContain("updater:allow-check");
-    expect(capability.permissions).toContain(
+    expect(capability.permissions).toContain("updater:allow-download");
+    expect(capability.permissions).toContain("updater:allow-install");
+    expect(capability.permissions).not.toContain(
       "updater:allow-download-and-install",
     );
     expect(capability.permissions).not.toContain("updater:default");

@@ -10,8 +10,9 @@ export const terminalFontFamilies: Record<TerminalPreferences["fontFamily"], str
 
 export const terminalThemes: Record<TerminalPreferences["colorScheme"], ITheme> = {
   cnshell: {
-    background: "#07101d", foreground: "#dce6f4", cursor: "#4ade80", cursorAccent: "#07101d", selectionBackground: "#315b8e88",
-    black: "#111827", red: "#fb7185", green: "#4ade80", yellow: "#facc15", blue: "#60a5fa", magenta: "#c084fc", cyan: "#22d3ee", white: "#e5e7eb", brightBlack: "#64748b",
+    background: "#0b1016", foreground: "#eaf0f6", cursor: "#58dfae", cursorAccent: "#0b1016", selectionBackground: "#4888bc66",
+    black: "#19232d", red: "#ff7887", green: "#58dfae", yellow: "#f4c471", blue: "#77b3ff", magenta: "#d29aff", cyan: "#61d9ec", white: "#eaf0f6",
+    brightBlack: "#95a6b6", brightGreen: "#64e8ac", brightBlue: "#80b9ff",
   },
   classic: {
     background: "#000000", foreground: "#f2f2f2", cursor: "#ffffff", cursorAccent: "#000000", selectionBackground: "#ffffff44",
@@ -23,7 +24,7 @@ export const terminalThemes: Record<TerminalPreferences["colorScheme"], ITheme> 
   },
   light: {
     background: "#ffffff", foreground: "#1f2937", cursor: "#111827", cursorAccent: "#ffffff", selectionBackground: "#2563eb33",
-    black: "#111827", red: "#b91c1c", green: "#047857", yellow: "#a16207", blue: "#1d4ed8", magenta: "#a21caf", cyan: "#0e7490", white: "#e5e7eb", brightBlack: "#6b7280",
+    black: "#111827", red: "#b91c1c", green: "#047857", yellow: "#a16207", blue: "#1d4ed8", magenta: "#a21caf", cyan: "#0e7490", white: "#e5e7eb", brightBlack: "#586577", brightGreen: "#087354", brightBlue: "#185dbe", brightCyan: "#0e7490", brightRed: "#b91c1c", brightMagenta: "#a21caf", brightYellow: "#8a5205", brightWhite: "#27364b",
   },
 };
 

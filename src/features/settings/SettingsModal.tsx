@@ -1,3 +1,4 @@
+import { StorageManager } from "./StorageManager";
 import { useShallow } from "zustand/react/shallow";
 import {
   lazy,
@@ -5,6 +6,7 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -39,6 +41,10 @@ import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import { usePlatformCapabilities } from "../../lib/platform";
 import { useAppStore } from "../../store/app-store";
+import {
+  canLeaveSettings,
+  registerSettingsGuard,
+} from "../../lib/settings-lifecycle";
 import { defaultSettings, type AppSettings } from "../../types";
 import {
   SettingsBasicCard,
@@ -202,6 +208,10 @@ const searchTargets: SettingsSearchTarget[] = [
       "文件",
       "监控",
       "历史",
+      "存储管理",
+      "日志",
+      "清理",
+      "缓存",
       "隐藏文件",
       "关闭确认",
       "启动帮助",
@@ -334,7 +344,11 @@ function matchesSearch(target: SettingsSearchTarget, query: string) {
   );
 }
 
-export default function SettingsModal() {
+export default function SettingsModal({
+  saveForUpdate,
+}: {
+  saveForUpdate?: () => Promise<void>;
+}) {
   const platform = usePlatformCapabilities();
   const {
     settingsOpen,
@@ -525,14 +539,15 @@ export default function SettingsModal() {
     }, 0);
   };
 
+  useLayoutEffect(() => {
+    if (settingsOpen)
+      return registerSettingsGuard({
+        saving,
+        dirty: dirty || dirtyModules.size > 0,
+      });
+  }, [settingsOpen, saving, dirty, dirtyModules]);
   const requestClose = () => {
-    if (saving) return;
-    if (
-      (dirty || dirtyModules.size > 0) &&
-      !confirm("设置中有尚未保存的修改，确定放弃并关闭吗？")
-    )
-      return;
-    setSettingsOpen(false);
+    if (canLeaveSettings()) setSettingsOpen(false);
   };
   const discardAndClose = () => {
     if (!saving) requestClose();
@@ -698,6 +713,7 @@ export default function SettingsModal() {
         >
           清空全部命令历史
         </button>
+        <StorageManager />
         <label className="check-row">
           <input
             type="checkbox"
@@ -873,7 +889,7 @@ export default function SettingsModal() {
         "检查、下载并安装签名更新",
         DownloadCloud,
         "候选版可能没有正式更新通道。正式包只从签名 HTTPS endpoint 下载更新。",
-        <LazyUpdateSettings onError={setError} />,
+        <LazyUpdateSettings onError={setError} saveForUpdate={saveForUpdate} />,
         "standard",
       )}
       {module(

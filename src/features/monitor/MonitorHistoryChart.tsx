@@ -1,5 +1,7 @@
 import uPlot from "uplot";
 import { useEffect, useMemo, useRef } from "react";
+import { useAppStore } from "../../store/app-store";
+import { useSystemPrefersDark } from "../../lib/system-theme";
 import type { MonitorHistorySample } from "../../lib/runtime-metrics";
 
 type Metric = "network" | "latency";
@@ -11,6 +13,8 @@ export function MonitorHistoryChart({
   samples: MonitorHistorySample[];
   metric: Metric;
 }) {
+  const theme = useAppStore((s) => s.settings.theme);
+  const prefersDark = useSystemPrefersDark();
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<uPlot | null>(null);
   const ready = samples.length >= 2;
@@ -23,10 +27,13 @@ export function MonitorHistoryChart({
     if (!element || !ready) return;
     const style = getComputedStyle(document.documentElement);
     const network = metric === "network";
+    const dimensions = () => ({
+      width: Math.max(network ? 120 : 2, element.clientWidth),
+      height: network ? 54 : 26,
+    });
     const instance = new uPlot(
       {
-        width: Math.max(120, element.clientWidth),
-        height: 54,
+        ...dimensions(),
         cursor: { show: false },
         legend: { show: false },
         axes: [{ show: false }, { show: false }],
@@ -41,20 +48,20 @@ export function MonitorHistoryChart({
               {},
               {
                 label: "下载",
-                stroke: style.getPropertyValue("--accent").trim(),
+                stroke: style.getPropertyValue("--blue").trim(),
                 width: 1.4,
               },
               {
                 label: "上传",
-                stroke: style.getPropertyValue("--blue").trim(),
+                stroke: style.getPropertyValue("--accent").trim(),
                 width: 1.4,
               },
             ]
           : [
               {},
               {
-                label: "延迟",
-                stroke: style.getPropertyValue("--warning").trim(),
+                label: "SSH 响应",
+                stroke: style.getPropertyValue("--accent").trim(),
                 width: 1.4,
               },
             ],
@@ -63,19 +70,14 @@ export function MonitorHistoryChart({
       element,
     );
     chart.current = instance;
-    const resize = new ResizeObserver(() =>
-      instance.setSize({
-        width: Math.max(120, element.clientWidth),
-        height: 54,
-      }),
-    );
+    const resize = new ResizeObserver(() => instance.setSize(dimensions()));
     resize.observe(element);
     return () => {
       resize.disconnect();
       instance.destroy();
       if (chart.current === instance) chart.current = null;
     };
-  }, [metric, ready]);
+  }, [metric, ready, theme, prefersDark]);
 
   useEffect(() => {
     chart.current?.setData(data);
@@ -85,7 +87,7 @@ export function MonitorHistoryChart({
   const label =
     metric === "network"
       ? `网络最近五分钟趋势，当前下载 ${Math.round(latest?.received ?? 0)} 字节每秒，上传 ${Math.round(latest?.sent ?? 0)} 字节每秒`
-      : `延迟最近五分钟趋势，当前 ${latest?.latency == null ? "不可用" : `${Math.round(latest.latency)} 毫秒`}`;
+      : `SSH 响应最近五分钟趋势，当前 ${latest?.latency == null ? "不可用" : `${Math.round(latest.latency)} 毫秒`}`;
   return (
     <div
       className="monitor-history-chart"

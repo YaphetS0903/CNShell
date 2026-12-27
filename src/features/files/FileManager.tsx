@@ -15,6 +15,7 @@ import {
   FilePlus,
   Folder,
   FolderPlus,
+  FolderUp,
   FolderRoot,
   House,
   LoaderCircle,
@@ -32,6 +33,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -65,6 +67,9 @@ import {
   usePanelFontSize,
 } from "../../lib/panel-font-size";
 import "./FileManager.css";
+import { DirectoryPlaces } from "./DirectoryPlaces";
+import { readPlaces, recordDirectory, validDirectory } from "./places";
+const fileNames = new Intl.Collator("zh-CN");
 
 type SortKey = "name" | "size" | "modifiedAt";
 type FileColumn = "size" | "kind" | "modifiedAt" | "permissions" | "owner";
@@ -91,7 +96,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
     setFileFontSize,
     useAutomaticFileFontSize,
     fileFontSizeAutomatic,
-  ] = usePanelFontSize(panelFontSizeStorageKeys.files);
+  ] = usePanelFontSize(panelFontSizeStorageKeys.files, 13);
   const restored = workspaceRuntime.remoteFileBrowserBySession.get(session.id);
   const { settings, setError, setPanel, openTextEditor, addTransfer } =
     useAppStore(
@@ -145,9 +150,15 @@ export function FileManager({ session }: { session: TerminalSession }) {
     y: number;
   } | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const headRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const browserRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
+  const breadcrumbsRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = breadcrumbsRef.current;
+    if (nav) nav.scrollLeft = nav.scrollWidth;
+  }, [path, pathEditing]);
   const pathInputRef = useRef<HTMLInputElement>(null);
   const loadRequestRef = useRef(0);
   const listRequestsRef = useRef(new Map<string, Promise<RemoteFile[]>>());
@@ -201,7 +212,13 @@ export function FileManager({ session }: { session: TerminalSession }) {
     },
     [session.id, settings.showHiddenFiles],
   );
+  // An operation can finish after navigation. Its refresh belongs to the old path.
+  const currentPath = useRef(path);
+  useLayoutEffect(() => {
+    currentPath.current = path;
+  }, [path]);
   const load = useCallback(async () => {
+    if (path !== currentPath.current) return;
     const requestId = ++loadRequestRef.current;
     setLoading(true);
     setDirectoryError(null);
@@ -213,6 +230,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
       );
       if (requestId !== loadRequestRef.current) return;
       setFiles(result);
+      recordDirectory(session.connectionId, path);
       setDraftPath(path);
       setSelected(null);
       setScrollTop(0);
@@ -225,31 +243,33 @@ export function FileManager({ session }: { session: TerminalSession }) {
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
     }
-  }, [listRemoteFiles, path, setError]);
+  }, [listRemoteFiles, path, setError, session.connectionId]);
   useEffect(() => {
     void load();
     return () => {
       loadRequestRef.current += 1;
     };
   }, [load]);
-  const sorted = useMemo(
-    () =>
-      files
-        .filter((item) =>
+  const sorted = useMemo(() => {
+    const needle = fileQuery.trim().toLocaleLowerCase("zh-CN");
+    return files
+      .filter(
+        (item) =>
+          !needle ||
           `${item.name} ${item.kind} ${item.permissions} ${item.owner ?? ""} ${item.group ?? ""}`
             .toLocaleLowerCase("zh-CN")
-            .includes(fileQuery.trim().toLocaleLowerCase("zh-CN")),
-        )
-        .sort((a, b) => {
-          if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-          const direction = sort.asc ? 1 : -1;
-          if (sort.key === "size") return (a.size - b.size) * direction;
-          if (sort.key === "modifiedAt")
-            return ((a.modifiedAt ?? 0) - (b.modifiedAt ?? 0)) * direction;
-          return a.name.localeCompare(b.name, "zh-CN") * direction;
-        }),
-    [fileQuery, files, sort],
-  );
+            .includes(needle),
+      )
+      .sort((a, b) => {
+        if ((a.kind === "directory") !== (b.kind === "directory"))
+          return a.kind === "directory" ? -1 : 1;
+        const direction = sort.asc ? 1 : -1;
+        if (sort.key === "size") return (a.size - b.size) * direction;
+        if (sort.key === "modifiedAt")
+          return ((a.modifiedAt ?? 0) - (b.modifiedAt ?? 0)) * direction;
+        return fileNames.compare(a.name, b.name) * direction;
+      });
+  }, [fileQuery, files, sort]);
   useEffect(
     () => localStorage.setItem("cnshell-file-tree-open", treeOpen ? "1" : "0"),
     [treeOpen],
@@ -270,7 +290,13 @@ export function FileManager({ session }: { session: TerminalSession }) {
       ),
     [columnWidths],
   );
-  const windowRange = virtualWindow(sorted.length, scrollTop, viewportHeight);
+  const rowHeight = Math.max(30, fileFontSize + 19);
+  const windowRange = virtualWindow(
+    sorted.length,
+    scrollTop,
+    viewportHeight,
+    rowHeight,
+  );
   const visibleFiles = sorted.slice(windowRange.start, windowRange.end);
   useEffect(() => {
     const body = bodyRef.current;
@@ -312,16 +338,59 @@ export function FileManager({ session }: { session: TerminalSession }) {
     };
   }, [actionsOpen]);
   useEffect(() => setActionsOpen(false), [selected?.path, session.id]);
-  const navigate = (target: string) => {
-    const normalized = target.startsWith("cnshell-raw-path:")
-      ? target
-      : normalizeRemotePath(target);
-    setDraftPath(normalized);
-    setPathEditing(false);
-    setPathEditError(null);
-    setPath(normalized);
-    rememberBrowser({ path: normalized });
-  };
+  const navigate = useCallback(
+    (target: string) => {
+      const normalized = target.startsWith("cnshell-raw-path:")
+        ? target
+        : normalizeRemotePath(target);
+      setDraftPath(normalized);
+      setPathEditing(false);
+      setPathEditError(null);
+      if (normalized !== path) {
+        loadRequestRef.current += 1;
+        setFiles([]);
+        setSelected(null);
+        setContextMenu(null);
+        setScrollTop(0);
+        setLoading(true);
+      }
+      setPath(normalized);
+      rememberBrowser({ path: normalized });
+    },
+    [path, rememberBrowser],
+  );
+  useEffect(() => {
+    let timer: number | undefined;
+    const handle = (event: Event) => {
+      const { sessionId, path: next } = (
+        event as CustomEvent<{ sessionId: string; path: string }>
+      ).detail;
+      if (
+        session.id !== sessionId ||
+        !validDirectory(next) ||
+        pathSubmitting ||
+        pathEditing
+      )
+        return;
+      if (
+        event.type === "cnshell-cwd" &&
+        !readPlaces(session.connectionId).follow
+      )
+        return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => navigate(next),
+        event.type === "cnshell-cwd" ? 200 : 0,
+      );
+    };
+    window.addEventListener("cnshell-file-path", handle);
+    window.addEventListener("cnshell-cwd", handle);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("cnshell-file-path", handle);
+      window.removeEventListener("cnshell-cwd", handle);
+    };
+  }, [session.id, session.connectionId, pathEditing, pathSubmitting, navigate]);
   const submitEditedPath = async () => {
     if (pathSubmitting) return;
     const normalized = draftPath.startsWith("cnshell-raw-path:")
@@ -388,7 +457,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
     async (target: string) =>
       (await listRemoteFiles(target))
         .filter((item) => item.kind === "directory")
-        .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
+        .sort((left, right) => fileNames.compare(left.name, right.name))
         .map(({ name, path }) => ({ name, path })),
     [listRemoteFiles],
   );
@@ -475,14 +544,17 @@ export function FileManager({ session }: { session: TerminalSession }) {
     }
   };
   const chooseConflictPolicy = useCallback(
-    (message: string): Exclude<ConflictPolicy, "ask"> => {
+    (message: string): Exclude<ConflictPolicy, "ask"> | null => {
       const answer = prompt(
         `${message}\n输入 O 覆盖、S 跳过、R 自动重命名（默认）`,
         "R",
       )
         ?.trim()
         .toLowerCase();
-      return answer === "o" ? "overwrite" : answer === "s" ? "skip" : "rename";
+      if (!answer) return null;
+      if (answer === "o") return "overwrite";
+      if (answer === "s") return "skip";
+      return answer === "r" ? "rename" : null;
     },
     [],
   );
@@ -494,11 +566,10 @@ export function FileManager({ session }: { session: TerminalSession }) {
     const source = await open({ multiple: false, directory: false });
     if (!source) return;
     const destination = await api.joinRemotePath(target, localPathName(source));
-    const conflictPolicy: ConflictPolicy = files.some(
-      (item) => item.path === destination,
-    )
+    const conflictPolicy = files.some((item) => item.path === destination)
       ? chooseConflictPolicy("远端已存在同名文件。")
       : "ask";
+    if (!conflictPolicy) return;
     try {
       addTransfer(
         await api.enqueueTransfer({
@@ -541,10 +612,10 @@ export function FileManager({ session }: { session: TerminalSession }) {
       direction === "upload"
         ? files.some((item) => item.path === destination)
         : false;
-    const conflictPolicy: Exclude<ConflictPolicy, "ask"> =
-      exists && confirm("目标文件夹已存在，是否覆盖？选择“取消”将自动重命名。")
-        ? "overwrite"
-        : "rename";
+    const conflictPolicy = exists
+      ? chooseConflictPolicy("目标文件夹已存在。")
+      : "rename";
+    if (!conflictPolicy || conflictPolicy === "skip") return;
     await runBackground(
       direction === "upload"
         ? "正在打包并上传文件夹…"
@@ -566,6 +637,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
     const conflictPolicy = chooseConflictPolicy(
       "如果本地已存在目标文件，请选择冲突策略。",
     );
+    if (!conflictPolicy) return;
     try {
       addTransfer(
         await api.enqueueTransfer({
@@ -688,6 +760,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
             "拖入项目中存在远端同名文件，此选择将应用到本批全部冲突。 ",
           )
         : "ask";
+      if (!policy) return;
       for (const item of destinations)
         addTransfer(
           await api.enqueueTransfer({
@@ -762,12 +835,21 @@ export function FileManager({ session }: { session: TerminalSession }) {
     }
   };
   const fileStyle = {
+    "--file-row-height": `${rowHeight}px`,
     "--file-font-size": `${fileFontSize}px`,
+    "--file-min-width": `${[...visibleColumns].reduce((total, column) => total + columnWidths[column], columnWidths.name + 20)}px`,
     "--file-columns": fileGridTemplate(visibleColumns, columnWidths),
   } as CSSProperties;
   return (
     <div className="file-manager" style={fileStyle}>
       <div className="file-toolbar">
+        <IconButton
+          icon={treeOpen ? PanelLeftClose : PanelLeftOpen}
+          label={treeOpen ? "折叠目录树" : "展开目录树"}
+          active={treeOpen}
+          onClick={() => setTreeOpen((open) => !open)}
+        />
+
         <IconButton
           icon={ArrowLeft}
           label="上级目录"
@@ -825,7 +907,11 @@ export function FileManager({ session }: { session: TerminalSession }) {
                 onClick={() => void goHome()}
                 disabled={homeLoading}
               />
-              <nav className="file-breadcrumbs" aria-label="当前远程路径">
+              <nav
+                ref={breadcrumbsRef}
+                className="file-breadcrumbs"
+                aria-label="当前远程路径"
+              >
                 {compactRemoteBreadcrumbs(path).map((item, index, items) => {
                   const current = index === items.length - 1;
                   return (
@@ -875,6 +961,21 @@ export function FileManager({ session }: { session: TerminalSession }) {
             </div>
           )}
         </div>
+        <label className="file-quick-search">
+          <Search size={14} />
+          <input
+            value={fileQuery}
+            onChange={(event) => setFileQuery(event.target.value)}
+            placeholder="搜索文件…"
+            aria-label="筛选当前目录文件"
+          />
+          {fileQuery && (
+            <span>
+              {sorted.length}/{files.length}
+            </span>
+          )}
+        </label>
+        <DirectoryPlaces session={session} path={path} navigate={navigate} />
         <IconButton
           icon={RefreshCw}
           label="刷新"
@@ -895,7 +996,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
           onClick={() => void upload()}
         />
         <IconButton
-          icon={FolderPlus}
+          icon={FolderUp}
           label="上传文件夹"
           onClick={() => void transferFolder("upload")}
         />
@@ -910,6 +1011,23 @@ export function FileManager({ session }: { session: TerminalSession }) {
           disabled={!selected || !["file", "directory"].includes(selected.kind)}
         />
         <span className="toolbar-separator" />
+        <details className="file-column-picker">
+          <summary aria-label="选择显示列" title="选择显示列">
+            <Columns3 size={15} />
+          </summary>
+          <div>
+            {fileColumnOptions.map((option) => (
+              <label key={option.value}>
+                <input
+                  type="checkbox"
+                  checked={visibleColumns.has(option.value)}
+                  onChange={() => toggleColumn(option.value)}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+        </details>
         <PanelFontSizeControl
           value={fileFontSize}
           onChange={setFileFontSize}
@@ -978,43 +1096,6 @@ export function FileManager({ session }: { session: TerminalSession }) {
           )}
         </div>
       </div>
-      <div className="file-filter-bar">
-        <IconButton
-          icon={treeOpen ? PanelLeftClose : PanelLeftOpen}
-          label={treeOpen ? "折叠目录树" : "展开目录树"}
-          active={treeOpen}
-          onClick={() => setTreeOpen((open) => !open)}
-        />
-        <label>
-          <Search size={14} />
-          <input
-            value={fileQuery}
-            onChange={(event) => setFileQuery(event.target.value)}
-            placeholder="筛选当前目录"
-            aria-label="筛选当前目录文件"
-          />
-          <span>
-            {sorted.length}/{files.length}
-          </span>
-        </label>
-        <details className="file-column-picker">
-          <summary aria-label="选择显示列" title="选择显示列">
-            <Columns3 size={15} />
-          </summary>
-          <div>
-            {fileColumnOptions.map((option) => (
-              <label key={option.value}>
-                <input
-                  type="checkbox"
-                  checked={visibleColumns.has(option.value)}
-                  onChange={() => toggleColumn(option.value)}
-                />
-                <span>{option.label}</span>
-              </label>
-            ))}
-          </div>
-        </details>
-      </div>
       <div
         ref={browserRef}
         className={`file-browser ${treeOpen ? "" : "tree-hidden"} ${dragging ? "dragging" : ""}`}
@@ -1048,7 +1129,7 @@ export function FileManager({ session }: { session: TerminalSession }) {
           aria-colcount={visibleColumns.size + 1}
           aria-busy={loading}
         >
-          <div className="file-head" role="row" aria-rowindex={1}>
+          <div className="file-head" ref={headRef} role="row" aria-rowindex={1}>
             <FileColumnHeader
               column="name"
               label="名称"
@@ -1120,7 +1201,11 @@ export function FileManager({ session }: { session: TerminalSession }) {
           <div
             className="file-body"
             ref={bodyRef}
-            onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+            onScroll={(event) => {
+              setScrollTop(event.currentTarget.scrollTop);
+              if (headRef.current)
+                headRef.current.scrollLeft = event.currentTarget.scrollLeft;
+            }}
           >
             {loading ? (
               <div className="loading-state" role="status">
@@ -1166,12 +1251,16 @@ export function FileManager({ session }: { session: TerminalSession }) {
                     <span role="cell">
                       <>
                         {item.kind === "directory" ? (
-                          <Folder size={15} aria-hidden="true" />
+                          <Folder size={17} aria-hidden="true" />
                         ) : (
-                          <File size={15} aria-hidden="true" />
+                          <File
+                            className="document-icon"
+                            size={16}
+                            aria-hidden="true"
+                          />
                         )}
                       </>
-                      <strong>{item.name}</strong>
+                      <strong title={item.name}>{item.name}</strong>
                     </span>
                     {visibleColumns.has("size") && (
                       <span role="cell">

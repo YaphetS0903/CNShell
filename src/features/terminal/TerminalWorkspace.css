@@ -113,7 +113,8 @@
   margin-left: 0;
 }
 
-.session-panel {
+.session-panel,
+.session-content {
   position: relative;
   display: flex;
   flex: 1;
@@ -2171,4 +2172,183 @@
   .team-terminal-room-header p {
     display: none;
   }
+}
+
+/* Tabs scroll independently of the session tools. */
+.workspace {
+  container: workspace / inline-size;
+}
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 var(--chrome-height);
+  min-width: 0;
+  padding-inline: 6px 9px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.workspace-bar .session-tabs {
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  height: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border: none;
+  padding: 0;
+  gap: 4px;
+}
+.session-tabs::-webkit-scrollbar {
+  display: none;
+}
+.workspace-bar .session-tab {
+  min-width: 126px;
+  max-width: 230px;
+  height: 37px;
+  padding-inline: 12px 35px;
+  gap: 8px;
+  font-size: 13px;
+  border-color: var(--border-soft);
+}
+.workspace-bar .session-tab:not(.active):hover {
+  background: var(--hover);
+}
+.workspace-bar .session-tab.active {
+  font-weight: 620;
+  border-color: var(--focus-ring);
+}
+.session-tab .session-name {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-tab .ops-production {
+  color: var(--danger);
+}
+.workspace-bar .tab-menu-trigger {
+  --control-size: 27px;
+  right: 5px;
+  bottom: 5px;
+}
+.workspace-bar .session-tab.active + .tab-menu-trigger {
+  color: var(--terminal-tab-foreground, var(--text));
+}
+.app-shell .session-tabs .tab-context-menu {
+  position: fixed;
+  right: auto;
+  min-width: 164px;
+}
+.session-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.session-tools .icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+.terminal-instance .terminal-host {
+  inset: 15px 6px 9px 18px;
+}
+.terminal-instance.with-timestamps .terminal-host {
+  left: 82px;
+}
+.terminal-instance .terminal-timestamp-gutter {
+  top: 15px;
+  left: 7px;
+  width: 65px;
+  font-size: 10px;
+  line-height: var(--terminal-row-height, 20px);
+}
+.terminal-timestamp-gutter time {
+  height: var(--terminal-row-height, 20px);
+}
+.workspace .terminal-find {
+  top: 10px;
+  height: 38px;
+}
+.workspace .terminal-find input {
+  font-size: 13px;
+}
+.workspace .bottom-panel {
+  border-top: 0;
+}
+.workspace .panel-tabs {
+  flex-basis: 39px;
+  gap: 2px;
+  padding: 0 8px;
+}
+.workspace .panel-tabs button:not(.icon-button) {
+  height: 39px;
+  font-size: 13px;
+  padding: 0 13px;
+  gap: 7px;
+  white-space: nowrap;
+}
+.workspace .panel-tabs button:not(.icon-button):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.workspace .panel-tabs button.active {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.workspace .panel-tabs button.active svg {
+  color: var(--accent);
+}
+.workspace .terminal-stack.with-bottom {
+  grid-template-rows: minmax(100px, 1fr) 5px minmax(
+      150px,
+      min(var(--bottom-panel-height), 70%)
+    );
+}
+@container workspace (max-width: 660px) {
+  .session-tools {
+    --control-size: 28px;
+    gap: 0;
+  }
+  .workspace-bar {
+    gap: 3px;
+    padding-right: 4px;
+  }
+  .workspace .panel-tabs button:not(.icon-button) {
+    padding: 0 8px;
+  }
+  .terminal-instance .terminal-host {
+    left: 10px;
+  }
+}
+@container workspace (max-width: 460px) {
+  .workspace .panel-tabs button:not(.icon-button) {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .workspace .panel-tabs button:not(.icon-button) svg {
+    display: none;
+  }
+  .workspace .panel-tabs {
+    --control-size: 25px;
+    padding-inline: 3px;
+    overflow-x: auto;
+  }
+  .session-tools {
+    --control-size: 25px;
+  }
+  .workspace-bar .session-tab {
+    min-width: 96px;
+  }
+}
+
+.session-content[aria-hidden="true"] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.session-content[aria-hidden="true"] .terminal-stack.with-bottom {
+  grid-template-rows: minmax(0, 1fr);
 }

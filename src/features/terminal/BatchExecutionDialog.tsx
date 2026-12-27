@@ -16,14 +16,19 @@ import { Modal } from "../../components/Modal";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import { useAppStore } from "../../store/app-store";
-import type { BatchExecution, ConnectionProfile, Folder } from "../../types";
+import type {
+  BatchExecution,
+  ConnectionProfile,
+  Folder,
+  TerminalSession,
+} from "../../types";
 import { isHighRiskCommand } from "./smart-command";
 
 type Mode = "batch" | "sync";
 
 interface Props {
   connections: ConnectionProfile[];
-  connect: (profile: ConnectionProfile) => Promise<void>;
+  connect: (profile: ConnectionProfile) => Promise<TerminalSession | undefined>;
   onClose: () => void;
   onError: (message: string) => void;
 }
@@ -189,17 +194,7 @@ export function BatchExecutionDialog({
               item.sessionType !== "rdp" &&
               item.status === "online",
           );
-        if (!session) {
-          const before = new Set(
-            useAppStore.getState().sessions.map((item) => item.id),
-          );
-          await connect(profile);
-          session = useAppStore
-            .getState()
-            .sessions.find(
-              (item) => !before.has(item.id) && item.connectionId === id,
-            );
-        }
+        if (!session) session = await connect(profile);
         if (session) mapped.set(id, session.id);
       }
       setSyncSessions(mapped);

@@ -33,7 +33,7 @@
   background: transparent;
   color: var(--muted);
   padding: 0 9px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .transfer-status-filters button:hover,
@@ -57,7 +57,7 @@
   align-items: center;
   gap: 6px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .transfer-toolbar select {
@@ -80,18 +80,18 @@
   background: var(--surface-2);
   padding: 1px 6px;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .transfer-error {
   display: grid;
   gap: 3px;
   color: var(--danger);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .transfer-error > strong {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -99,7 +99,7 @@
   width: fit-content;
   cursor: pointer;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .transfer-error code {

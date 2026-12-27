@@ -47,6 +47,7 @@ export function startTransferSync() {
       useAppStore.getState().setTransfers([...latest.values()]);
       initialized = true;
       received.clear();
+      initial.clear();
     } catch (reason) {
       if (disposed) return;
       useAppStore
