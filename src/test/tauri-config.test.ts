@@ -43,13 +43,13 @@ describe("Tauri updater configuration", () => {
     const capability = JSON.parse(
       readFileSync(resolve("src-tauri/capabilities/default.json"), "utf8"),
     ) as { permissions: string[] };
-    expect(capability.permissions).toContain("updater:allow-check");
-    expect(capability.permissions).toContain("updater:allow-download");
-    expect(capability.permissions).toContain("updater:allow-install");
-    expect(capability.permissions).not.toContain(
-      "updater:allow-download-and-install",
-    );
-    expect(capability.permissions).not.toContain("updater:default");
+    expect(
+      capability.permissions.filter((entry) => entry.startsWith("updater:")),
+    ).toEqual([]);
+    const backend = readFileSync(resolve("src-tauri/src/lib.rs"), "utf8");
+    for (const operation of ["check", "download", "install"]) {
+      expect(backend).toContain("update::update_" + operation);
+    }
   });
 
   it("locks the Developer ID build to hardened runtime and a privacy plist", () => {

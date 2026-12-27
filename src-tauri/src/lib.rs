@@ -37,6 +37,7 @@ mod team_share;
 mod telnet;
 mod touch_id;
 mod tunnel;
+mod update;
 mod updater_verify;
 mod webdav;
 mod x11;
@@ -292,6 +293,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             application_exit,
+            update::update_check,
+            update::update_download,
+            update::update_install,
             commands::connection_list,
             commands::connection_deleted_list,
             commands::folder_list,

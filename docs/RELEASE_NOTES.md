@@ -1,31 +1,23 @@
-# CNshell v0.3.0
+# CNshell v0.3.1
 
-本次正式版更新了连接库、终端和文件区，增加多主机监控、工作区历史和 SFTP 续传。已安装 v0.2.0 或 v0.2.1 的用户可以打开「设置 → 关于与支持 → 软件更新」检查更新。
+本次修复了部分网络下可以检查版本，却无法下载更新包的问题。打开「设置 → 关于与支持 → 软件更新」即可选择更新代理。
 
-## 主要变化
+- 默认跟随系统代理。也可以指定本机 HTTP 或 SOCKS5 端口，或选择直连。更新代理只用于软件更新。
+- 取消两分钟的整包下载时限，连接或读取超时会自动重试。GitHub 发布包支持切换到官方 API。
+- 下载时可以查看速度和预计剩余时间。暂停或中断后重新检查并确认，可继续下载相同更新包。
+- 下载、准备和安装失败分别提示。安装前仍会核对签名、检查未保存的工作和传输任务。
 
-- **连接与终端**　连接按分组显示，当前主机高亮。搜索能找到折叠分组中的连接。切换到远程桌面再回来时，SSH 终端保留原来的输出。
-- **工作区**　可以保存命名工作区、找回最近 5 个版本、恢复目录和固定标签。断线重连时会显示倒计时，可手动取消。
-- **文件与传输**　支持按连接收藏目录、批量暂停和继续传输。单文件 SFTP 重试时会校验已传部分，匹配后续传。校验会产生网络流量，SCP 和文件夹仍从头开始。
-- **监控与系统服务**　在「工作区布局 → 监控中心」查看多台主机的趋势。通过「系统信息 → 系统服务」查看 Linux systemd 服务与日志。变更服务前请核对主机和服务名称。
-- **存储管理**　清理会话日志前可以预览范围。正在写入的日志会保留。
-
-## 修复与升级提示
-
-- 修复了取消同名文件传输仍创建任务、切换目录后旧请求覆盖列表、外部编辑回传覆盖本地草稿等问题。
-- 保留已有终端偏好。新配置默认使用 15 px 字号、1.35 倍行高和方块光标。
-- 更新前请保存编辑内容并确认传输已完成。旧任务缺少连接标识时，重试需要重新选择连接。换电脑时请使用加密备份迁移已保存的密码，私钥和证书文件需要另行转移。
-- 若旧版 Windows 客户端无法访问更新地址，可核对校验值后手动覆盖安装一次。
+**从旧版升级**　上述改进安装后生效。如果旧客户端无法下载，请通过浏览器下载下方对应的安装包，核对 SHA-256 后退出 CNshell 并覆盖安装。请先保存编辑内容并确认传输已完成。
 
 ## 下载安装
 
 | 系统 | 安装包 |
 | --- | --- |
-| macOS 13 及以上，Apple Silicon 和 Intel | [CNshell_0.3.0_universal.dmg](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_universal.dmg) |
-| Windows 10 22H2（build 19045）及以上，Windows 11 x64 | [CNshell_0.3.0_x64-setup.exe](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_x64-setup.exe) |
-| Windows 11 ARM64 | [CNshell_0.3.0_arm64-setup.exe](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/CNshell_0.3.0_arm64-setup.exe) |
+| macOS 13 及以上，Apple Silicon 和 Intel | [CNshell_0.3.1_universal.dmg](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.1/CNshell_0.3.1_universal.dmg) |
+| Windows 10 22H2（build 19045）及以上，Windows 11 x64 | [CNshell_0.3.1_x64-setup.exe](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.1/CNshell_0.3.1_x64-setup.exe) |
+| Windows 11 ARM64 | [CNshell_0.3.1_arm64-setup.exe](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.1/CNshell_0.3.1_arm64-setup.exe) |
 
-请从本仓库的 Release 下载，并使用 [SHA256SUMS.txt](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.0/SHA256SUMS.txt) 核对安装包。Windows ARM64 尚缺少原生设备验收。
+请从本仓库的 Release 下载，并使用 [SHA256SUMS.txt](https://github.com/YaphetS0903/CNShell/releases/download/v0.3.1/SHA256SUMS.txt) 核对安装包。Windows ARM64 尚缺少原生设备验收。
 
 ## 系统安全提示
 

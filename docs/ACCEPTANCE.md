@@ -1,5 +1,11 @@
 # CNshell 验收矩阵
 
+## v0.3.1 更新修复（本地验收）
+
+- 2026-12-27，373 项前端测试、297 项应用 Rust 测试和 10 项 MCP 测试通过。生产构建、IPC 类型检查、Lint 及 Clippy 通过。新测试覆盖代理选择、工作区保护、下载暂停、断线续传、错误区间与服务端忽略 Range。
+- 在 Apple Silicon Mac 上使用系统 HTTPS 代理，单独运行真实 GitHub 测试，完整下载并验证 v0.3.0 通用更新包（59,200,841 字节）。第二次主动暂停并通过 GitHub API 继续下载，最终 SHA-256 和签名均匹配。隔离 Tauri 测试中模拟 0.2.0 客户端，检查、进度事件、下载、验签与资源释放通过，没有执行安装。
+- Windows 系统代理读取函数已分别为 x64 和 ARM64 编译检查。尚未在 Windows 真机验证代理、下载和安装。macOS 本地包为 0.3.1-local.1，已核对内置更新地址、公钥、应用签名与解压完整性，未覆盖用户的应用。
+
 ## v0.3.0 正式发布
 
 - 2026-12-27，[提交 4ee1c1f](https://github.com/YaphetS0903/CNShell/commit/4ee1c1fe7f12cebbe85b15a334141966af67231c) 已通过 [CI](https://github.com/YaphetS0903/CNShell/actions/runs/52087233131)、[Windows Packaging](https://github.com/YaphetS0903/CNShell/actions/runs/52087232849) 和[正式发布流程](https://github.com/YaphetS0903/CNShell/actions/runs/52087667497)。可在 [GitHub Releases](https://github.com/YaphetS0903/CNShell/releases/tag/v0.3.0) 下载。

@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import type { DownloadEvent } from "@tauri-apps/plugin-updater";
+import type { DownloadProgress } from "./update-client";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerEditorGuard } from "../../lib/editor-lifecycle";
@@ -10,12 +10,18 @@ import { api } from "../../lib/api";
 import { UpdateSettings } from "./UpdateSettings";
 
 const updater = vi.hoisted(() => ({ check: vi.fn() }));
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: updater.check }));
+vi.mock("./update-client", () => ({
+  check: async (network: unknown) => ({
+    route: "系统 HTTPS 代理",
+    update: await updater.check(network),
+  }),
+}));
 
 describe("UpdateSettings", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     updater.check.mockReset();
+    localStorage.removeItem("cnshell.update-network.v1");
     useAppStore.setState({ transfers: [] });
   });
 
@@ -80,12 +86,24 @@ describe("UpdateSettings", () => {
     const install = vi.fn().mockResolvedValue(undefined);
     const download = vi
       .fn()
-      .mockImplementation(async (onEvent: (event: DownloadEvent) => void) => {
-        onEvent({ event: "Started", data: { contentLength: 100 } });
-        onEvent({ event: "Progress", data: { chunkLength: 40 } });
-        onEvent({ event: "Progress", data: { chunkLength: 60 } });
-        onEvent({ event: "Finished" });
-      });
+      .mockImplementation(
+        async (onEvent: (event: DownloadProgress) => void) => {
+          onEvent({
+            phase: "downloading",
+            received: 40,
+            total: 100,
+            source: "GitHub Release",
+            attempt: 1,
+          });
+          onEvent({
+            phase: "verifying",
+            received: 100,
+            total: 100,
+            source: "GitHub Release",
+            attempt: 1,
+          });
+        },
+      );
     updater.check.mockResolvedValue({
       version: "0.2.0",
       currentVersion: "0.1.1",
@@ -172,7 +190,7 @@ describe("UpdateSettings", () => {
       useAppStore.setState({ transfers: [] });
     }
   });
-  it("keeps the current version available when installation fails", async () => {
+  it("distinguishes download and signature failure from installation failure", async () => {
     const user = userEvent.setup();
     const onError = vi.fn();
     updater.check.mockResolvedValue({
@@ -195,7 +213,87 @@ describe("UpdateSettings", () => {
       "当前版本保持可用",
     );
     expect(onError).toHaveBeenCalledWith(
-      expect.stringContaining("bad signature"),
+      expect.stringMatching(/更新下载失败.*bad signature/),
     );
+  });
+
+  it("defaults to system proxy and resets the checked candidate on a route change", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "isDesktop").mockReturnValue(true);
+    const close = vi.fn().mockResolvedValue(undefined);
+    updater.check
+      .mockResolvedValueOnce({
+        version: "0.3.1",
+        currentVersion: "0.3.0",
+        close,
+      })
+      .mockResolvedValue(null);
+    const { unmount } = render(<UpdateSettings onError={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(updater.check).toHaveBeenCalledWith({ mode: "system" });
+    expect(
+      await screen.findByText(/本次更新网络 · 系统 HTTPS 代理/),
+    ).toBeVisible();
+    await user.selectOptions(screen.getByLabelText("更新代理"), "socks");
+    expect(close).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/下载并安装/)).not.toBeInTheDocument();
+    const port = screen.getByRole("spinbutton");
+    const check = screen.getByRole("button", { name: "检查更新" });
+    expect(check).toBeDisabled();
+    await user.type(port, "65536");
+    expect(check).toBeDisabled();
+    await user.clear(port);
+    await user.type(port, "1080");
+    await user.click(check);
+    expect(updater.check).toHaveBeenLastCalledWith({
+      mode: "socks",
+      port: 1080,
+    });
+    unmount();
+    render(<UpdateSettings onError={vi.fn()} />);
+    expect(screen.getByLabelText("更新代理")).toHaveValue("socks");
+    expect(screen.getByRole("spinbutton")).toHaveValue(1080);
+    await user.selectOptions(screen.getByLabelText("更新代理"), "direct");
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(updater.check).toHaveBeenLastCalledWith({ mode: "direct" });
+  });
+  it("shows resumed progress and prevents late completion after pause", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "isDesktop").mockReturnValue(true);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const close = vi.fn().mockResolvedValue(undefined);
+    const install = vi.fn();
+    let finish!: () => void;
+    const download = (onProgress: (value: DownloadProgress) => void) => {
+      onProgress({
+        phase: "downloading",
+        received: 60,
+        total: 100,
+        source: "GitHub API",
+        attempt: 2,
+      });
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    };
+    updater.check.mockResolvedValue({
+      version: "0.3.1",
+      currentVersion: "0.3.0",
+      close,
+      install,
+      download,
+    });
+    render(<UpdateSettings onError={vi.fn()} />);
+    await user.click(screen.getByText("检查更新"));
+    await user.click(await screen.findByText("下载并安装 0.3.1"));
+    expect(screen.getByRole("progressbar")).toHaveValue(60);
+    expect(screen.getByRole("status")).toHaveTextContent("GitHub API");
+    expect(screen.getByLabelText("更新代理")).toBeDisabled();
+    await user.click(screen.getByText("暂停下载"));
+    finish();
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledOnce();
+    expect(install).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("已暂停");
   });
 });

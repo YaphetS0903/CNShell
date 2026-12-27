@@ -97,24 +97,30 @@ pub fn verify_updater_signature(
         validate_endpoint(endpoint)?;
     }
 
-    let public_key_text = decode_text(
-        updater
-            .pubkey
-            .as_deref()
-            .ok_or_else(|| "release 配置缺少 updater 公钥".to_string())?,
-        "updater 公钥",
-    )?;
+    let key = updater
+        .pubkey
+        .as_deref()
+        .ok_or_else(|| "release 配置缺少 updater 公钥".to_string())?;
+    let signature = std::str::from_utf8(&signature_bytes)
+        .map_err(|_| "updater 签名不是 UTF-8 文本".to_string())?;
+    verify_update_bytes(&archive, signature, key)
+}
+
+// The command-line verifier and in-app downloads must use the same minisign envelope.
+pub(crate) fn verify_update_bytes(
+    archive: &[u8],
+    signature_base64: &str,
+    key: &str,
+) -> Result<(), String> {
+    let public_key_text = decode_text(key, "updater 公钥")?;
     let public_key =
         PublicKey::decode(&public_key_text).map_err(|_| "updater 公钥格式无效".to_string())?;
-
-    let signature_base64 = std::str::from_utf8(&signature_bytes)
-        .map_err(|_| "updater 签名不是 UTF-8 文本".to_string())?;
     let signature_text = decode_text(signature_base64, "updater 签名")?;
     let signature =
         Signature::decode(&signature_text).map_err(|_| "updater 签名格式无效".to_string())?;
 
     public_key
-        .verify(&archive, &signature, true)
+        .verify(archive, &signature, true)
         .map_err(|_| "updater 签名与归档或配置公钥不匹配".to_string())
 }
 

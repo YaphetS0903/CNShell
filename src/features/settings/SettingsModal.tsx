@@ -320,7 +320,7 @@ const searchTargets: SettingsSearchTarget[] = [
     moduleId: "update",
     label: "软件更新",
     description: "检查、下载和安装签名更新",
-    keywords: ["更新", "版本", "下载", "安装", "发布说明"],
+    keywords: ["更新", "版本", "下载", "安装", "发布说明", "更新代理", "系统代理", "续传"],
   },
   {
     id: "feedback",
@@ -888,7 +888,7 @@ export default function SettingsModal({
         "软件更新",
         "检查、下载并安装签名更新",
         DownloadCloud,
-        "候选版可能没有正式更新通道。正式包只从签名 HTTPS endpoint 下载更新。",
+        "更新默认跟随系统代理，也可以单独选择本机 HTTP 或 SOCKS5 端口。下载中断后重新检查更新，确认后可续传同一版本的更新包。",
         <LazyUpdateSettings onError={setError} saveForUpdate={saveForUpdate} />,
         "standard",
       )}

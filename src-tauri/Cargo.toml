@@ -1,6 +1,6 @@
 [package]
 name = "cnshell"
-version = "0.3.0"
+version = "0.3.1"
 description = "A native SSH, SFTP and server monitoring workspace for macOS and Windows"
 authors = ["CNshell Contributors"]
 edition = "2024"
@@ -18,7 +18,7 @@ sha2 = "0.10"
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-shell = "2"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "~2.10.1"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -54,7 +54,7 @@ rand = "0.8"
 regex = "1"
 cron = "0.15"
 rustpython-parser = "0.4.0"
-reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls", "stream"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls", "stream", "socks"] }
 tempfile = "3"
 zmodem2 = "0.7.1"
 portable-pty = "0.9"
@@ -75,6 +75,7 @@ security-framework = { version = "3.7", features = ["OSX_10_15"] }
 keyring = { version = "3", features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
