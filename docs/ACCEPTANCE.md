@@ -1,5 +1,13 @@
 # CNshell 验收矩阵
 
+## v0.3.0 正式发布
+
+- 2026-12-27，[提交 4ee1c1f](https://github.com/YaphetS0903/CNShell/commit/4ee1c1fe7f12cebbe85b15a334141966af67231c) 已通过 [CI](https://github.com/YaphetS0903/CNShell/actions/runs/52087233131)、[Windows Packaging](https://github.com/YaphetS0903/CNShell/actions/runs/52087232849) 和[正式发布流程](https://github.com/YaphetS0903/CNShell/actions/runs/52087667497)。可在 [GitHub Releases](https://github.com/YaphetS0903/CNShell/releases/tag/v0.3.0) 下载。
+- macOS 通用包已检查 Intel 与 Apple Silicon 架构、ad-hoc 签名和 DMG 完整性。Windows x64 通过安装、覆盖升级、卸载、数据保留与重装测试。Windows ARM64 已通过编译、架构与打包检查，仍待原生设备验收。
+- 从 GitHub 下载 18 个附件，SHA-256 均与 GitHub 记录一致。校验清单列出的 17 个文件全部匹配。用本版内置公钥复核了 macOS 通用更新包及两个 Windows 安装器的 Tauri 签名。
+- 正式通道与旧 Beta 通道的主、备用地址均与发布页的 `latest.json` 一致，覆盖 macOS 和 Windows 各两种架构。未在用户设备上执行覆盖安装。
+- 本机另通过中继服务的 Clippy、7 项 Rust 测试和隔离环境备份恢复演练。
+
 ## v0.3.0 本地开发验收（包含 0.2.2）
 
 - 界面改版后，371 项前端测试、28 项 WebKit 端到端测试及生产构建通过。覆盖分组折叠与搜索、窄窗口工具栏、远程编辑器焦点和文件冲突取消等场景。macOS 独立预览版已完成启动和连接库显示检查。
@@ -9,7 +17,7 @@
 - 第二阶段覆盖命名工作区版本恢复、保留现有标签、倒计时取消、同一连接重试及传输冲突。独立回环 SFTP 实测 8 MiB 文件的上传和下载，分别预置正确和失配的临时文件，核对最终 SHA-256，并检查并发、暂停、取消、重名处理、文本备份与修改冲突。
 - 第三阶段覆盖 Linux 资源解析、磁盘与 CPU 差值、服务列表合并、服务选择、操作确认和离线限制。使用固定采样与模拟接口，没有对外部主机执行变更。
 - 第四阶段覆盖按连接隔离的目录收藏、最近访问上限、存储清理预览及活动日志保护。验证固定标签和历史工作区恢复。
-- 第五阶段模拟 86,400 次每秒采样、500 个采集任务、后台暂停及监控去重。未进行实际 24 小时持续运行。Windows 真机、真实 Linux systemd 环境与外部发布验证仍待执行。
+- 第五阶段模拟 86,400 次每秒采样、500 个采集任务、后台暂停及监控去重。未进行实际 24 小时持续运行。Windows 真机与真实 Linux systemd 环境仍待验证。
 
 ## v0.2.2 本地回归（并入 0.3.0）
 
